@@ -57,6 +57,7 @@ def test_model_examples_require_density_convergence_and_return_last_energy(
     driver._g_to_r_density = lambda rho: np.asarray(rho)
     driver._build_potential = lambda: None
     driver._compute_density = lambda: np.ones(2)
+    driver._update_occupations = lambda: None  # used by the silicon driver
     energies = _fake_energy_sequence()
     driver._compute_total_energy = lambda: next(energies)
     driver._print_results = lambda energy: None

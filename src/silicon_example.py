@@ -10,6 +10,24 @@ The crystal structure is:
 - Diamond structure (FCC lattice with 2-atom basis)
 - Lattice constant: 5.43 Angstrom = 10.263 Bohr
 - 8 valence electrons (4 per Si atom)
+
+Why this example uses fractional occupations
+--------------------------------------------
+Real silicon fills four bands completely. The Gaussian wells used here do not
+reproduce that. They are deepest at the nuclei, so they pull the s-like states
+down and leave the p-like states high. At Gamma, three single levels lie
+lowest. The fourth electron pair then falls into a threefold degenerate level.
+
+Filling just one of those three states breaks the cubic symmetry of the
+density. The level splits, the states swap places, and the SCF loop has no
+steady solution, however small the mixing parameter. Gaussian smearing shares
+the pair equally among the three states, which keeps the symmetry and gives
+the loop a solution to converge to:
+
+    f_i = erfc((eps_i - mu) / sigma),    sum_i f_i = 8
+
+The model is therefore metallic at Gamma, unlike real silicon. Use
+``silicon_upf.py`` for silicon with a real pseudopotential.
 """
 
 import numpy as np
@@ -91,13 +109,15 @@ class SiliconSCF:
     SCF solver for bulk silicon.
     """
     
-    def __init__(self, ecut=5.0, n_bands=8):
+    def __init__(self, ecut=5.0, n_bands=9):
         """
         Initialize silicon SCF calculation.
         
         Args:
             ecut: Energy cutoff in Hartree
-            n_bands: Number of bands to compute
+            n_bands: Number of bands to compute. The default of 9 ends just
+                above a threefold degenerate level. Cutting through a
+                partly occupied level would break the crystal symmetry.
         """
         print("=" * 60)
         print("Silicon DFT Calculation (Educational)")
@@ -153,14 +173,14 @@ class SiliconSCF:
         # Eigensolver
         self.eigensolver = PCGEigensolver(self.npw, self.n_bands)
         
-        # Mixer - simple linear mixing. A small alpha is essential here:
-        # alpha=0.3 makes this system oscillate (charge sloshing), while
-        # alpha=0.1 converges in ~20 iterations. Slower than Broyden/Pulay
-        # but the algorithm is one line and easy to reason about.
-        self.mixer = LinearMixer(alpha=0.1)
+        # Mixer - simple linear mixing. Slower than Broyden/Pulay, but the
+        # algorithm is one line and easy to reason about.
+        self.mixer = LinearMixer(alpha=0.3)
         
-        # Smearing helper kept for optional workflows; current run uses fixed occupations.
+        # Fractional occupations (see the module docstring).
         self.smearing = create_smearing('gaussian', sigma=0.01)
+        self.fermi_level = None
+        self.smearing_correction = 0.0
         
         # Storage used by the current single-k SCF path.
         self.evecs = None
@@ -174,7 +194,8 @@ class SiliconSCF:
         Run SCF calculation.
         
         Returns:
-            Electronic energy in the Gaussian model potential, in Hartree.
+            Electronic energy in the Gaussian model potential, in Hartree,
+            including the smearing correction.
         """
         print("\n" + "-" * 60)
         print("Starting SCF iteration...")
@@ -188,10 +209,6 @@ class SiliconSCF:
         # Initialize eigenvectors
         self.evecs = random_initial_guess(self.npw, self.n_bands)
         self.evals = np.zeros(self.n_bands)
-        
-        # Fill each band with up to two electrons, lowest bands first.
-        self.occupations = np.clip(
-            self.n_electrons - 2 * np.arange(self.n_bands), 0.0, 2.0)
         
         if (not isinstance(max_iter, (int, np.integer)) or max_iter < 1
                 or not np.isfinite(tol) or tol <= 0
@@ -221,6 +238,7 @@ class SiliconSCF:
                 tol=1e-8,
                 max_iter=200
             )
+            self._update_occupations()
             
             # Compute the output density and residual before mixing.
             rho_new = self._compute_density()
@@ -268,6 +286,14 @@ class SiliconSCF:
         self._print_results(energy)
         
         return energy
+    
+    def _update_occupations(self):
+        """Find the Fermi level and the smeared occupation of each band."""
+        self.fermi_level, self.occupations = find_fermi_level(
+            self.evals, 1.0, self.n_electrons, self.smearing)
+        # The factor 2 counts both spins.
+        self.smearing_correction = 2.0 * np.sum(
+            self.smearing.energy_correction(self.evals, self.fermi_level))
     
     def _r_to_g_density(self, rho_r):
         """Transform density from real space to G-space."""
@@ -334,7 +360,7 @@ class SiliconSCF:
                                             self.volume, self.n_fft)
         
         # Total (Harris-Foulkes formula)
-        e_total = e_band - e_hartree + e_xc - e_vxc
+        e_total = e_band - e_hartree + e_xc - e_vxc + self.smearing_correction
         
         return e_total
     
@@ -354,12 +380,20 @@ class SiliconSCF:
             print(f"{i+1:6d} {self.evals[i]:14.6f} {self.evals[i]*HA_TO_EV:14.6f} "
                   f"{self.occupations[i]:8.2f}")
         
-        # Band gap (when at least one conduction band is available).
+        if self.fermi_level is not None:
+            print(f"\nFermi level: {self.fermi_level:.6f} Ha "
+                  f"({self.fermi_level * HA_TO_EV:.6f} eV)")
+            print(f"Smearing correction: {self.smearing_correction:.8f} Ha")
+        
+        # A gap exists only between completely filled and empty bands.
         n_occ = self.n_electrons // 2
-        if n_occ < self.n_bands:
-            vbm = self.evals[n_occ - 1]
-            cbm = self.evals[n_occ]
-            gap = cbm - vbm
+        partly_filled = (self.occupations > 0.01) & (self.occupations < 1.99)
+        if np.any(partly_filled):
+            print("\nNo band gap: the highest occupied level is partly filled.")
+            print("(The model potential is metallic at Gamma; real silicon is not.)")
+        elif n_occ < self.n_bands:
+            levels = np.sort(self.evals)
+            gap = levels[n_occ] - levels[n_occ - 1]
             print(f"\nBand gap: {gap:.4f} Ha ({gap * HA_TO_EV:.4f} eV)")
             print("(Note: This is a Gamma-point gap with model potential)")
         
@@ -378,7 +412,7 @@ def main():
     # Create and run silicon SCF
     si_scf = SiliconSCF(
         ecut=5.0,        # Higher cutoff for accuracy
-        n_bands=8        # 4 valence + 4 conduction
+        n_bands=9        # Ends above a threefold degenerate level
     )
     
     # Use looser tolerance for educational demonstration
