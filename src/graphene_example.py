@@ -160,9 +160,9 @@ class GrapheneSCF:
         # Eigensolver
         self.eigensolver = PCGEigensolver(self.npw, self.n_bands)
 
-        # Mixer - simple linear mixing with a small alpha, consistent
-        # with the other examples (converges in ~20 iterations).
-        self.mixer = LinearMixer(alpha=0.1)
+        # Mixer - simple linear mixing. alpha=0.2 converges in about 50
+        # iterations and alpha=0.1 in about 100; alpha=0.3 does not settle.
+        self.mixer = LinearMixer(alpha=0.2)
 
         # Smearing (Gaussian, broader than for Si because graphene is a semimetal)
         self.smearing = create_smearing('gaussian', sigma=0.02)
