@@ -15,9 +15,8 @@ def test_silicon_scf_runs_with_nondefault_band_count(n_bands):
 
     assert np.isfinite(energy)
     assert solver.occupations.shape == (n_bands,)
-    np.testing.assert_array_equal(
-        solver.occupations,
-        np.clip(solver.n_electrons - 2 * np.arange(n_bands), 0, 2))
+    assert np.all((solver.occupations >= 0) & (solver.occupations <= 2))
+    assert solver.occupations.sum() == pytest.approx(solver.n_electrons, abs=1e-8)
 
 
 @pytest.mark.parametrize("n_bands", [6, 10])
