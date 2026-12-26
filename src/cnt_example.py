@@ -14,8 +14,18 @@ A (4,0) zigzag CNT is chosen as a small but representative tube
 (16 atoms per unit cell, diameter ~ 3.1 Angstrom).
 
 Nanotube classification:
-- Zigzag (n,0): metallic if n is a multiple of 3, else semiconducting
-- (4,0) is NOT a multiple of 3, so it is expected to be semiconducting
+- Zone folding: zigzag (n,0) is metallic if n is a multiple of 3, else
+  semiconducting
+- Zone folding ignores curvature. In very narrow tubes, (4,0) included,
+  curvature closes the gap and LDA finds a metal
+  (Gulseren, Yildirim and Ciraci, Phys. Rev. B 65, 153405 (2002))
+
+Occupations:
+Several levels lie within a few mHa of the Fermi level. Filling exactly 32
+bands settles into a state whose highest filled level lies above empty ones.
+Gaussian smearing fills the levels in energy order instead:
+
+    f_i = erfc((eps_i - mu) / sigma),    sum_i f_i = 64
 """
 
 import numpy as np
@@ -140,14 +150,15 @@ class CarbonNanotubeSCF:
     - More atoms per cell than silicon or graphene (4*n for a (n,0) tube)
     """
 
-    def __init__(self, n=4, ecut=3.0, n_extra_bands=4):
+    def __init__(self, n=4, ecut=3.0, n_extra_bands=8):
         """
         Initialize CNT SCF calculation.
 
         Args:
             n: Chiral index for a (n,0) zigzag tube
             ecut: Energy cutoff in Hartree
-            n_extra_bands: Extra empty bands beyond the occupied ones
+            n_extra_bands: Bands beyond half the electron count. They hold
+                the smeared tail of the occupations above the Fermi level.
         """
         print("=" * 60)
         print(f"Carbon Nanotube ({n},0) DFT Calculation (Educational)")
@@ -188,8 +199,8 @@ class CarbonNanotubeSCF:
         print(f"\nEnergy cutoff: {ecut:.1f} Ha ({ecut * HA_TO_EV:.1f} eV)")
         print(f"Plane waves: {self.npw}")
         print(f"FFT grid: {self.fft_shape}")
-        print(f"Bands: {self.n_bands} ({n_occ} occupied + "
-              f"{n_extra_bands} empty)")
+        print(f"Bands: {self.n_bands} ({n_occ} for the electrons + "
+              f"{n_extra_bands} extra)")
         print(f"Electrons: {self.n_electrons}")
 
         print("Sampling: Gamma-only (1 k-point)")
@@ -205,10 +216,12 @@ class CarbonNanotubeSCF:
         # Mixer - simple linear mixing. The CNT cell (many atoms, vacuum in
         # two directions) is the stiffest system in the examples; a small
         # alpha keeps the density update gentle enough to avoid sloshing.
-        self.mixer = LinearMixer(alpha=0.05)
+        self.mixer = LinearMixer(alpha=0.07)
 
-        # Smearing
-        self.smearing = create_smearing('gaussian', sigma=0.02)
+        # Fractional occupations (see the module docstring)
+        self.smearing = create_smearing('gaussian', sigma=0.01)
+        self.fermi_level = None
+        self.smearing_correction = 0.0
 
         # Storage
         self.evecs = None
@@ -222,7 +235,8 @@ class CarbonNanotubeSCF:
         Run SCF calculation.
 
         Returns:
-            Electronic energy in the Gaussian model potential, in Hartree.
+            Electronic energy in the Gaussian model potential, in Hartree,
+            including the smearing correction.
         """
         print("\n" + "-" * 60)
         print("Starting SCF iteration...")
@@ -236,11 +250,6 @@ class CarbonNanotubeSCF:
         # Initialize eigenvectors
         self.evecs = random_initial_guess(self.npw, self.n_bands)
         self.evals = np.zeros(self.n_bands)
-
-        # Fixed occupations
-        n_occ = self.n_electrons // 2
-        self.occupations = np.zeros(self.n_bands)
-        self.occupations[:n_occ] = 2.0
 
         if (not isinstance(max_iter, (int, np.integer)) or max_iter < 1
                 or not np.isfinite(tol) or tol <= 0
@@ -270,6 +279,7 @@ class CarbonNanotubeSCF:
                 tol=1e-8,
                 max_iter=200
             )
+            self._update_occupations()
 
             rho_new = self._compute_density()
             rho_r_new = self._g_to_r_density(rho_new)
@@ -314,6 +324,14 @@ class CarbonNanotubeSCF:
         self._print_results(energy)
 
         return energy
+
+    def _update_occupations(self):
+        """Find the Fermi level and the smeared occupation of each band."""
+        self.fermi_level, self.occupations = find_fermi_level(
+            self.evals, 1.0, self.n_electrons, self.smearing)
+        # The factor 2 counts both spins.
+        self.smearing_correction = 2.0 * np.sum(
+            self.smearing.energy_correction(self.evals, self.fermi_level))
 
     def _r_to_g_density(self, rho_r):
         rho_fft = np.fft.fftn(rho_r) / self.n_fft
@@ -362,7 +380,7 @@ class CarbonNanotubeSCF:
         e_vxc = compute_xc_potential_energy(
             rho_real, self._v_xc_r, self.volume, self.n_fft)
 
-        e_total = e_band - e_hartree + e_xc - e_vxc
+        e_total = e_band - e_hartree + e_xc - e_vxc + self.smearing_correction
         return e_total
 
     def _print_results(self, energy):
@@ -383,27 +401,25 @@ class CarbonNanotubeSCF:
         print(f"{'Band':>6} {'Energy (Ha)':>14} {'Energy (eV)':>14} "
               f"{'Occ':>8}")
         print("-" * 44)
-        n_show = min(self.n_bands, n_occ + 4)
-        for i in range(n_show):
-            marker = " <-- HOMO" if i == n_occ - 1 else \
-                     " <-- LUMO" if i == n_occ else ""
+        for i in range(self.n_bands):
             print(f"{i+1:6d} {self.evals[i]:14.6f} "
                   f"{self.evals[i]*HA_TO_EV:14.6f} "
-                  f"{self.occupations[i]:8.2f}{marker}")
-        if n_show < self.n_bands:
-            print(f"  ... ({self.n_bands - n_show} more bands)")
+                  f"{self.occupations[i]:8.2f}")
 
-        if n_occ < self.n_bands:
-            vbm = self.evals[n_occ - 1]
-            cbm = self.evals[n_occ]
-            gap = cbm - vbm
+        if self.fermi_level is not None:
+            print(f"\nFermi level: {self.fermi_level:.6f} Ha "
+                  f"({self.fermi_level * HA_TO_EV:.6f} eV)")
+            print(f"Smearing correction: {self.smearing_correction:.8f} Ha")
+
+        # A gap exists only between completely filled and empty bands.
+        partly_filled = (self.occupations > 0.01) & (self.occupations < 1.99)
+        if np.any(partly_filled):
+            print("\nNo HOMO-LUMO gap: levels at the Fermi level are partly "
+                  "filled.")
+        elif n_occ < self.n_bands:
+            levels = np.sort(self.evals)
+            gap = levels[n_occ] - levels[n_occ - 1]
             print(f"\nHOMO-LUMO gap: {gap:.4f} Ha ({gap * HA_TO_EV:.4f} eV)")
-            if self.crystal.natoms // 4 % 3 == 0:
-                print("(Zigzag tube with n divisible by 3: "
-                      "expected to be metallic)")
-            else:
-                print("(Zigzag tube with n not divisible by 3: "
-                      "expected to be semiconducting)")
 
         print("=" * 60)
 
@@ -417,8 +433,10 @@ def main():
     print("#" * 60)
 
     print("\nCarbon nanotube classification:")
-    print("  A (n,m) CNT is metallic if (n - m) mod 3 = 0")
-    print("  Otherwise it is semiconducting")
+    print("  Zone folding: metallic if (n - m) mod 3 = 0,")
+    print("  otherwise semiconducting")
+    print("  Very narrow tubes such as (4,0) are metallic anyway,")
+    print("  because curvature closes the gap")
     print("  Zigzag tubes have m = 0")
     print("  Armchair tubes have n = m")
 
@@ -427,10 +445,10 @@ def main():
     cnt_scf = CarbonNanotubeSCF(
         n=4,
         ecut=3.0,              # Low cutoff for speed
-        n_extra_bands=4        # 4 empty bands above occupied ones
+        n_extra_bands=8        # Room for the smeared occupations
     )
 
-    energy = cnt_scf.run(max_iter=120, tol=1e-4)
+    energy = cnt_scf.run(max_iter=180, tol=1e-4)
 
     print("\n" + "#" * 60)
     print("# Calculation Complete!")
