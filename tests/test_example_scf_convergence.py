@@ -18,8 +18,8 @@ class HoldingMixer:
 
 
 class FakeEigensolver:
-    def solve(self, **kwargs):
-        pass
+    def solve(self, *, evals, **kwargs):
+        return len(evals), 0
 
 
 class CyclingEigensolver:
@@ -30,6 +30,7 @@ class CyclingEigensolver:
         energy = (1.0, 2.0)[self.iteration % 2]
         evals[:4] = energy / 8.0
         self.iteration += 1
+        return len(evals), 0
 
 
 def _fake_energy_sequence():

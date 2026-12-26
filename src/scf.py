@@ -56,7 +56,8 @@ from .pwbasis import PWBasis
 from .xc import lda_xc, compute_xc_energy, compute_xc_potential_energy
 from .hartree import compute_hartree_potential, compute_hartree_energy
 from .hamiltonian import Hamiltonian, g_to_r
-from .eigensolver import PCGEigensolver, random_initial_guess
+from .eigensolver import (
+    PCGEigensolver, random_initial_guess, warn_unconverged_bands)
 from .mixing import BroydenMixer, LinearMixer
 
 
@@ -255,7 +256,7 @@ class SCFSolver:
             self._build_potential()
             
             # Phase 2: solve Kohn-Sham eigenproblem in current potential.
-            self.eigensolver.solve(
+            n_converged, _ = self.eigensolver.solve(
                 ham_apply=self.hamiltonian.apply,
                 ham_diag=self.hamiltonian.get_diagonal(),
                 evecs=self.evecs,
@@ -306,6 +307,7 @@ class SCFSolver:
             print("-" * 60)
             print(f"SCF did not converge in {max_iter} iterations")
         
+        warn_unconverged_bands(n_converged, self.n_bands, "Last SCF step")
         if not self.converged:
             warnings.warn(f"SCF did not converge after {self.iterations} iterations; "
                           f"density residual={self.density_residual:.3g} e/Bohr^3",

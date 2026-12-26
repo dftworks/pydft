@@ -229,14 +229,17 @@ class NonlocalPotential:
                     
         return full_projectors
 
-    def apply_vnl(self, psi_g, full_projectors=None, k_cart=None):
+    def apply_vnl(self, psi_g, full_projectors=None, k_cart=None, gvec=None):
         """
         Apply non-local potential using (optionally) precomputed projectors.
+
+        Without them, ``k_cart`` (default: Gamma) and ``gvec`` (default: the
+        Gamma-point sphere) select the projectors to compute.
         """
         if full_projectors is None:
             if k_cart is None:
                 k_cart = np.zeros(3)
-            full_projectors = self.get_full_projectors(k_cart)
+            full_projectors = self.get_full_projectors(k_cart, gvec)
             
         vnl_psi = np.zeros_like(psi_g)
         
@@ -269,18 +272,20 @@ class NonlocalPotential:
         beta_kg = self._compute_beta_g(kg_norms)
         return beta_kg, kg_cart
     
-    def apply_vnl_k(self, psi_g, k_cart):
+    def apply_vnl_k(self, psi_g, k_cart, gvec=None):
         """
         Apply non-local potential at a specific k-point.
         
         Args:
             psi_g: Wavefunction in G-space
             k_cart: k-vector in Cartesian coordinates
+            gvec: GVector object holding the plane waves of this k-point
+                (default: the Gamma-point sphere)
             
         Returns:
             V_nl |psi> in G-space
         """
-        return self.apply_vnl(psi_g, k_cart=k_cart)
+        return self.apply_vnl(psi_g, k_cart=k_cart, gvec=gvec)
     
     @property
     def zion(self):

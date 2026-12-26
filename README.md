@@ -27,6 +27,8 @@ This implementation prioritizes **clarity over performance**. It demonstrates:
 - Ewald summation for ion-ion interactions
 - Total energy calculation
 
+The SCF solvers return energies and eigenvalues. Forces and stress exist only for the Ewald (ion-ion) part, so they are not the total forces or stress of a crystal.
+
 ## Installation
 
 ```bash
@@ -88,6 +90,7 @@ kpts.display()
 ### Ewald Summation
 
 ```python
+from src import Lattice
 from src.ewald import Ewald
 
 lattice = Lattice.cubic(10.0)
@@ -122,16 +125,23 @@ pydft/
     ├── symmetry.py     # Crystal symmetry, density symmetrization
     ├── density.py      # Electron density computation
     ├── ewald.py        # Ion-ion Ewald summation
-    ├── pseudopotential.py  # Pseudopotential handling
+    ├── pseudopotential.py  # Model and tabulated local pseudopotentials
+    ├── upf_reader.py   # UPF pseudopotential files
+    ├── nonlocal_potential.py  # Non-local (KB) projectors, several elements
+    ├── real_spherical.py  # Real spherical harmonics
     ├── total_energy.py # Energy components
-    ├── scf.py          # SCF driver
-    └── example.py      # Working examples
+    ├── scf.py          # Gamma-point SCF driver
+    ├── kpoint_scf.py   # SCF driver with k-points and UPF pseudopotentials
+    ├── example.py      # Short demonstrations of each module
+    ├── silicon_example.py, graphene_example.py, cnt_example.py  # Model-potential SCF runs
+    ├── silicon_upf.py  # Silicon with a UPF pseudopotential, with bands
+    └── silicon_bandstructure.py  # Bands of the silicon model potential
 ```
 
 ### Suggested Reading Order (Code Layers)
 
 1. Geometry and basis: `lattice.py`, `crystal.py`, `gvector.py`, `pwbasis.py`
-2. Potentials and functionals: `hartree.py`, `xc.py`, `pseudopotential.py`
+2. Potentials and functionals: `hartree.py`, `xc.py`, `pseudopotential.py`, `upf_reader.py`, `nonlocal_potential.py`
 3. Linear algebra core: `hamiltonian.py`, `eigensolver.py`
 4. SCF machinery: `density.py`, `mixing.py`, `smearing.py`, `scf.py`, `kpoint_scf.py`
 5. End-to-end examples: `example.py`, `silicon_example.py`, `silicon_upf.py`
@@ -145,30 +155,34 @@ pydft/
 | `crystal.py` | Crystal structure with atoms and pseudopotentials |
 | `gvector.py` | G-vector generation within energy cutoff |
 | `pwbasis.py` | Plane wave basis set for given k-point |
-| `kpoints.py` | Monkhorst-Pack mesh, Gamma point, band paths |
+| `kpoints.py` | Monkhorst-Pack mesh, Gamma point, simple cubic band paths |
 | `xc.py` | LDA-PZ exchange-correlation functional |
 | `hartree.py` | Hartree potential in G-space |
 | `hamiltonian.py` | Apply H to wavefunction (kinetic + local potential) |
 | `eigensolver.py` | Preconditioned Conjugate Gradient solver |
-| `mixing.py` | Broyden and linear density mixing |
+| `mixing.py` | Linear, Broyden and Pulay density mixing |
 | `smearing.py` | Fermi-Dirac, Gaussian, Methfessel-Paxton |
 | `symmetry.py` | Crystal symmetry operations, density symmetrization |
 | `density.py` | Compute density from wavefunctions |
 | `ewald.py` | Ion-ion Coulomb energy, forces, stress |
-| `pseudopotential.py` | Local and non-local (KB) pseudopotentials |
+| `pseudopotential.py` | Model and tabulated local pseudopotentials |
+| `upf_reader.py` | Read norm-conserving UPF files |
+| `nonlocal_potential.py` | Non-local (KB) projectors, one or several elements |
+| `real_spherical.py` | Real spherical harmonics |
 | `total_energy.py` | Compute and display energy components |
-| `scf.py` | Main SCF loop driver |
+| `scf.py` | Gamma-point SCF driver |
+| `kpoint_scf.py` | SCF driver with k-points, smearing, symmetry and UPF pseudopotentials |
 
 ## Key Features vs. Simplifications
 
 | Feature | This Code | Production Codes |
 |---------|-----------|------------------|
-| k-points | Monkhorst-Pack mesh | + symmetry reduction |
+| k-points | Monkhorst-Pack mesh, time-reversal reduction | + full symmetry reduction |
 | Spin | Non-spin-polarized | Spin-polarized, SOC |
-| Pseudopotentials | Simple model | Norm-conserving, PAW |
+| Pseudopotentials | Model potentials, norm-conserving UPF | + ultrasoft, PAW |
 | Parallelization | None | MPI, OpenMP, GPU |
 | FFT | NumPy | FFTW, cuFFT |
-| Symmetry | None | Space group operations |
+| Symmetry | Density symmetrization | + k-point reduction, forces, stress |
 | Smearing | FD, Gaussian, MP | + cold smearing, etc. |
 
 ## Algorithm Overview
@@ -184,9 +198,9 @@ The SCF loop follows this workflow:
    d. Solve eigenvalue problem:      H|ψ⟩ = ε|ψ⟩ (PCG)
    e. Compute occupations:           f_i = f(ε_i, μ) (smearing)
    f. Build new density:             ρ_new = Σ_k w_k Σ_n f_n |ψ_{nk}|²
-   g. Mix densities:                 ρ_next = mix(ρ_old, ρ_new) (Broyden)
+   g. Mix densities:                 ρ_next = mix(ρ_old, ρ_new) (linear or Broyden)
    h. Check convergence
-3. Output: Total energy, eigenvalues, forces, stress
+3. Output: Total energy, eigenvalues
 ```
 
 ## Documentation
@@ -227,6 +241,7 @@ This runs demonstrations of:
 
 - **numpy**: Array operations and FFT
 - **scipy**: Special functions, integration, linear algebra
+- **matplotlib**: Band-structure plots
 
 ## Relationship to dftworks
 

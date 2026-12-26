@@ -30,9 +30,10 @@ The kinetic energy operator is T = -½∇². When applied to our basis functions
 For a given energy cutoff E_cut, we keep all G-vectors such that:
     ½|k+G|² < E_cut
 
-Note: In this simple pedagogical code, we often use the same G-vector set for 
-all k-points (defined by ½|G|² < E_cut for the Gamma point), but their 
-kinetic energies ½|k+G|² are correctly computed specifically for each k-point.
+The k-point SCF and the band-structure code build this set separately for each
+k-point with GVector(lattice, ecut, k_cart). PWBasis does not select plane
+waves: it keeps the GVector it is given and evaluates ½|k+G|² on it. Pass the
+GVector of the same k-point to get the basis defined by the cutoff above.
 
 CROSS-REFERENCE: 
 See `pydft-book`, Chapter "Basis", Section "Plane Wave Basis" 
@@ -53,7 +54,7 @@ class PWBasis:
     specific quantities like |k+G|^2 kinetic energies.
     
     Attributes:
-        gvec: GVector object (shared among k-points)
+        gvec: GVector object holding the plane waves
         k_cart: k-point in Cartesian coordinates
         kg: |k+G|^2 / 2 kinetic energies
         npw: Number of plane waves
@@ -88,7 +89,7 @@ class PWBasis:
         return self.npw
     
     def get_gindex(self):
-        """Return indices in the shared G-vector list."""
+        """Return indices in the G-vector list."""
         return np.arange(self.npw)
     
     def __repr__(self):

@@ -23,7 +23,8 @@ from src.xc import lda_xc, compute_xc_energy
 from src.hartree import compute_hartree_potential, compute_hartree_energy
 from src.total_energy import compute_kinetic_energy, compute_local_potential_energy
 from src.hamiltonian import Hamiltonian, g_to_r
-from src.eigensolver import PCGEigensolver, random_initial_guess
+from src.eigensolver import (
+    PCGEigensolver, random_initial_guess, warn_unconverged_bands)
 from src.mixing import LinearMixer
 from src.ewald import Ewald
 from src.upf_reader import UPFPseudopotential
@@ -317,7 +318,7 @@ class SiliconUPF:
             
             # Solve eigenvalue problem
             eigensolver = PCGEigensolver(self.npw, self.n_bands)
-            eigensolver.solve(
+            n_converged, _ = eigensolver.solve(
                 ham_apply=ham_apply_with_vnl,
                 ham_diag=self.hamiltonian.get_diagonal(),
                 evecs=self.evecs,
@@ -363,6 +364,7 @@ class SiliconUPF:
             
             energy_old = e_total
 
+        warn_unconverged_bands(n_converged, self.n_bands, "Last SCF step")
         if not self.converged:
             warnings.warn(
                 f"SCF did not converge after {self.iterations} iterations; "
@@ -516,6 +518,7 @@ class SiliconUPF:
         
         # Compute eigenvalues
         bands = np.zeros((nk, self.n_bands))
+        total_converged = 0
         
         print("Computing eigenvalues...")
         for ik in range(nk):
@@ -542,7 +545,7 @@ class SiliconUPF:
             evals = np.zeros(self.n_bands)
             
             eigensolver = PCGEigensolver(gvec_k.npw, self.n_bands)
-            eigensolver.solve(
+            n_converged, _ = eigensolver.solve(
                 ham_apply=ham_apply_k,
                 ham_diag=self.hamiltonian.get_diagonal(),
                 evecs=evecs,
@@ -552,6 +555,9 @@ class SiliconUPF:
             )
             
             bands[ik] = np.sort(evals)
+            total_converged += n_converged
+        warn_unconverged_bands(total_converged, bands.size,
+                               "Band structure, all k-points")
         
         print("Done!")
         

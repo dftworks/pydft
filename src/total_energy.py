@@ -142,10 +142,13 @@ def compute_kinetic_energy(evecs, occupations, kg, k_weights=1.0):
     E_kin = sum_{n,k} w_k * f_{n,k} * sum_G |c_{n,k}(G)|^2 * kg(G)
     
     Args:
-        evecs: Wavefunctions in G-space
+        evecs: Wavefunctions in G-space, shape (npw, nbands) or
+            (nk, npw, nbands). When each k-point has its own plane waves, a
+            list of nk arrays (npw_k, nbands)
         occupations: Occupation numbers
         kg: Kinetic-energy values ``1/2 |k+G|^2`` for each plane wave,
-            matching ``PWBasis.kg`` and ``Hamiltonian.kg``.
+            matching ``PWBasis.kg`` and ``Hamiltonian.kg``. For several
+            k-points, one such array per k-point.
         k_weights: K-point weights
     
     Returns:
@@ -153,7 +156,7 @@ def compute_kinetic_energy(evecs, occupations, kg, k_weights=1.0):
     """
     e_kin = 0.0
     
-    if evecs.ndim == 2:
+    if not isinstance(evecs, (list, tuple)) and evecs.ndim == 2:
         # Single k-point
         if np.isscalar(k_weights):
             k_weight = float(k_weights)
@@ -171,8 +174,11 @@ def compute_kinetic_energy(evecs, occupations, kg, k_weights=1.0):
             )
     else:
         # Multiple k-points
-        nk = evecs.shape[0]
-        nbands = evecs.shape[2]
+        nk = len(evecs)
+        nbands = evecs[0].shape[1]
+        if (len(kg) != nk or any(np.shape(kg[ik]) != (evecs[ik].shape[0],)
+                                 for ik in range(nk))):
+            raise ValueError("kg needs one array of length npw per k-point.")
         
         if np.isscalar(k_weights):
             k_weights = np.full(nk, float(k_weights) / nk)
@@ -187,7 +193,7 @@ def compute_kinetic_energy(evecs, occupations, kg, k_weights=1.0):
                 if abs(occ) < 1e-10:
                     continue
                 e_kin += k_weights[ik] * occ * np.sum(
-                    np.abs(evecs[ik, :, iband])**2 * kg[ik]
+                    np.abs(evecs[ik][:, iband])**2 * kg[ik]
                 )
     
     return e_kin

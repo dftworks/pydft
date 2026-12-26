@@ -292,7 +292,8 @@ def create_smearing(scheme, **kwargs):
 
 
 def find_fermi_level(eigenvalues, weights, n_electrons, smearing, 
-                     spin_factor=2.0, tol=1e-10, max_iter=100):
+                     spin_factor=2.0, tol=1e-10, max_iter=100,
+                     degeneracy_tol=1e-6):
     """
     Find Fermi level for given eigenvalues and number of electrons.
     
@@ -307,6 +308,10 @@ def find_fermi_level(eigenvalues, weights, n_electrons, smearing,
         spin_factor: 2.0 for spin-paired (default), 1.0 for spin-polarized
         tol: Tolerance for electron count
         max_iter: Maximum iterations
+        degeneracy_tol: Fixed occupations only. Levels within this energy (Ha)
+            of the lowest one in their group share electrons equally. It must
+            exceed the eigenvalue error of the solver, about 1e-7 Ha here;
+            otherwise numerical noise decides which degenerate state is filled.
     
     Returns:
         fermi_level: Fermi level in Hartree
@@ -320,6 +325,8 @@ def find_fermi_level(eigenvalues, weights, n_electrons, smearing,
             or not np.isfinite(tol) or tol <= 0
             or not isinstance(max_iter, (int, np.integer)) or max_iter < 1):
         raise ValueError("Positive spin_factor, tol and integer max_iter are required.")
+    if not np.isfinite(degeneracy_tol) or degeneracy_tol < 0:
+        raise ValueError("degeneracy_tol must be finite and nonnegative.")
     nk = 1 if eigenvalues.ndim == 1 else eigenvalues.shape[0]
     if np.isscalar(weights):
         weights = np.full(nk, float(weights) / nk)
@@ -357,7 +364,8 @@ def find_fermi_level(eigenvalues, weights, n_electrons, smearing,
         start = 0
         while start < len(order):
             stop = start + 1
-            while stop < len(order) and abs(eigs[order[stop]]-eigs[order[start]]) <= 1e-12:
+            while (stop < len(order)
+                   and eigs[order[stop]]-eigs[order[start]] <= degeneracy_tol):
                 stop += 1
             group = order[start:stop]
             group_capacity = spin_factor * wts[group].sum()
@@ -366,7 +374,7 @@ def find_fermi_level(eigenvalues, weights, n_electrons, smearing,
                 occupations[group] = spin_factor * fill / group_capacity
                 remaining -= fill
                 if remaining <= tol:
-                    mu = eigs[order[start]]
+                    mu = eigs[order[stop-1]]  # highest occupied level
                     return mu, occupations.reshape(eigenvalues.shape)
             start = stop
         raise RuntimeError("Fixed occupation filling failed to conserve charge.")

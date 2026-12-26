@@ -207,7 +207,7 @@ def high_symmetry_path(lattice, path_string, npoints_per_segment=20):
     This is a simplified version supporting common paths.
     
     Args:
-        lattice: Lattice object
+        lattice: Lattice object, simple cubic
         path_string: String like "GXMGR" for high-symmetry points
         npoints_per_segment: Number of points between each pair
     
@@ -217,8 +217,17 @@ def high_symmetry_path(lattice, path_string, npoints_per_segment=20):
         labels: Labels for high-symmetry points
         label_positions: Cumulative distances for the high-symmetry labels
     
-    Note: Only supports cubic lattices in this simplified version.
+    Raises:
+        ValueError: If the lattice is not simple cubic. The fractional
+            coordinates below name other points in other cells: (1/2, 0, 0) is
+            X here, but L in the primitive FCC cell. For the FCC path see
+            ``silicon_bandstructure.py``.
     """
+    metric = lattice.vectors @ lattice.vectors.T
+    if not np.allclose(metric, metric[0, 0] * np.eye(3),
+                       rtol=0.0, atol=1e-8 * metric[0, 0]):
+        raise ValueError("high_symmetry_path supports only simple cubic lattices.")
+
     # High-symmetry points for cubic lattices
     special_points = {
         'G': np.array([0.0, 0.0, 0.0]),      # Gamma

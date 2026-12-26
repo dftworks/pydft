@@ -16,7 +16,8 @@ import warnings
 from .xc import lda_xc, compute_xc_energy, compute_xc_potential_energy
 from .hartree import compute_hartree_potential, compute_hartree_energy
 from .hamiltonian import Hamiltonian, g_to_r
-from .eigensolver import PCGEigensolver, random_initial_guess
+from .eigensolver import (
+    PCGEigensolver, random_initial_guess, warn_unconverged_bands)
 from .mixing import LinearMixer
 from .smearing import create_smearing, find_fermi_level
 from .kpoints import _monkhorst_pack_fractional
@@ -333,7 +334,7 @@ class KPointSCF:
             return self._apply_hamiltonian(psi, kdata)
         
         eigensolver = PCGEigensolver(kdata.npw, self.n_bands)
-        eigensolver.solve(
+        n_converged, _ = eigensolver.solve(
             ham_apply=ham_apply,
             ham_diag=self.hamiltonian.get_diagonal(),
             evecs=kdata.evecs,
@@ -341,6 +342,7 @@ class KPointSCF:
             tol=tol,
             max_iter=max_iter
         )
+        return n_converged
     
     def _compute_density(self):
         """
@@ -549,8 +551,8 @@ class KPointSCF:
             self._build_potential()
             
             # Phase 2: solve eigenproblem independently at each k-point.
-            for kdata in self.kpoints:
-                self._solve_eigenvalue(kdata)
+            n_converged = sum(self._solve_eigenvalue(kdata)
+                              for kdata in self.kpoints)
 
             # Phase 3: reorder bands and refill occupations globally.
             self._sort_kpoint_eigensystems()
@@ -597,6 +599,8 @@ class KPointSCF:
             
             energy_old = e_total
         
+        warn_unconverged_bands(n_converged, self.nk * self.n_bands,
+                               "Last SCF step, all k-points")
         if not self.converged:
             warnings.warn(f"SCF did not converge after {self.iterations} iterations; "
                           f"density residual={self.density_residual:.3g} e/Bohr^3",
@@ -636,8 +640,11 @@ class KPointSCF:
                       f"{kdata.evals[n]*HA_TO_EV:12.6f} "
                       f"{kdata.occupations[n]:6.2f}")
         
-        # Find fully occupied and empty states from the computed occupations.
-        occupation_tol = 1e-8
+        # Find occupied and empty states from the computed occupations. Smearing
+        # leaves a small tail in every band: with Fermi-Dirac filling at 300 K a
+        # level 0.23 eV from mu is 1e-4 away from full or empty. Count a level
+        # as partially occupied only when it is off by more than 1 percent.
+        occupation_tol = 0.01 * 2.0
         occupied_energies = []
         empty_energies = []
         partially_occupied = False

@@ -45,6 +45,8 @@ Reference:
 =============================================================================
 """
 
+import warnings
+
 import numpy as np
 
 
@@ -337,6 +339,25 @@ class PCGEigensolver:
             alpha = 0.0
         
         return alpha
+
+
+def warn_unconverged_bands(n_converged, n_bands, where):
+    """
+    Warn when the eigensolver stopped before every band reached its tolerance.
+
+    Early SCF steps may leave a few bands unconverged without harm, so the SCF
+    drivers call this only for their last eigensolver call.
+
+    Args:
+        n_converged: Number of converged bands, as returned by ``solve``
+        n_bands: Number of bands requested
+        where: Short description of the calculation, used in the message
+    """
+    if n_converged < n_bands:
+        warnings.warn(
+            f"{where}: {n_bands - n_converged} of {n_bands} bands did not reach "
+            "the eigensolver tolerance; increase its max_iter.",
+            RuntimeWarning, stacklevel=3)
 
 
 def random_initial_guess(npw, n_bands):
