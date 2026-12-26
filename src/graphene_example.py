@@ -27,8 +27,9 @@ from src.constants import HA_TO_EV, BOHR_TO_ANG, ANG_TO_BOHR, TWOPI
 from src.lattice import Lattice
 from src.crystal import Crystal
 from src.gvector import GVector
-from src.xc import lda_xc, compute_xc_energy, compute_xc_potential_energy
+from src.xc import lda_xc, compute_xc_energy
 from src.hartree import compute_hartree_potential, compute_hartree_energy
+from src.total_energy import compute_kinetic_energy
 from src.smearing import create_smearing, find_fermi_level
 from src.hamiltonian import Hamiltonian, g_to_r
 from src.eigensolver import PCGEigensolver, random_initial_guess
@@ -128,6 +129,12 @@ class GrapheneSCF:
 
         # Number of electrons (4 valence per C)
         self.n_electrons = 8
+        if not isinstance(n_bands, (int, np.integer)) or n_bands < 1:
+            raise ValueError("n_bands must be a positive integer.")
+        if 2 * n_bands < self.n_electrons:
+            raise ValueError(
+                f"n_bands={n_bands} cannot hold {self.n_electrons} electrons; "
+                f"at least {self.n_electrons // 2} bands are required.")
 
         # Parameters
         self.ecut = ecut
@@ -304,10 +311,6 @@ class GrapheneSCF:
         # Total local potential
         v_local_r = v_hartree_r + v_xc_r + self.v_ext
 
-        # Store for energy calculation
-        self._v_hartree_r = v_hartree_r
-        self._v_xc_r = v_xc_r
-
         # Set in Hamiltonian
         self.hamiltonian.set_local_potential(v_local_r)
 
@@ -326,27 +329,22 @@ class GrapheneSCF:
         return self._r_to_g_density(rho_r)
 
     def _compute_total_energy(self):
-        """Compute total energy."""
-        # Band energy
-        e_band = np.sum(self.occupations * self.evals)
+        """Direct orbital energy: T + E_ext + E_H + E_xc.
 
-        # Hartree energy
+        Every term uses the output orbitals and their density. Their
+        eigenvalues belong to the input potential, so they must not be combined
+        with output-density corrections. See pydft-book/totalenergy.tex.
+        """
+        e_kinetic = compute_kinetic_energy(
+            self.evecs, self.occupations, self.hamiltonian.kg)
+        e_external = np.sum(self.rho_r * self.v_ext) * self.volume / self.n_fft
         e_hartree = compute_hartree_energy(
             self.rho_g, self.density_gvec.norms, self.volume)
 
-        # XC energy
         rho_real = np.maximum(np.real(self.rho_r), 1e-20)
-        e_xc = compute_xc_energy(rho_real, self._exc_r,
-                                 self.volume, self.n_fft)
+        e_xc = compute_xc_energy(rho_real, self._exc_r, self.volume, self.n_fft)
 
-        # XC potential energy (double-counting)
-        e_vxc = compute_xc_potential_energy(
-            rho_real, self._v_xc_r, self.volume, self.n_fft)
-
-        # Total (Harris-Foulkes formula)
-        e_total = e_band - e_hartree + e_xc - e_vxc
-
-        return e_total
+        return (e_kinetic + e_external + e_hartree + e_xc)
 
     def _print_results(self, energy):
         """Print final calculation results."""

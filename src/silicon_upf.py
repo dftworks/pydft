@@ -19,8 +19,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from src.constants import HA_TO_EV, BOHR_TO_ANG, ANG_TO_BOHR, TWOPI
 from src.lattice import Lattice
 from src.gvector import GVector
-from src.xc import lda_xc
+from src.xc import lda_xc, compute_xc_energy
 from src.hartree import compute_hartree_potential, compute_hartree_energy
+from src.total_energy import compute_kinetic_energy, compute_local_potential_energy
 from src.hamiltonian import Hamiltonian, g_to_r
 from src.eigensolver import PCGEigensolver, random_initial_guess
 from src.mixing import LinearMixer
@@ -99,6 +100,12 @@ class SiliconUPF:
         print(f"Primitive cell volume: {self.volume:.4f} Bohr^3")
         
         self.n_electrons = int(self.psp.zion * self.natoms)  # 4 * 2 = 8
+        if not isinstance(n_bands, (int, np.integer)) or n_bands < 1:
+            raise ValueError("n_bands must be a positive integer.")
+        if 2 * n_bands < self.n_electrons:
+            raise ValueError(
+                f"n_bands={n_bands} cannot hold {self.n_electrons} electrons; "
+                f"at least {self.n_electrons // 2} bands are required.")
         self.ecut = ecut
         self.n_bands = n_bands
         
@@ -386,26 +393,38 @@ class SiliconUPF:
         # Total local potential
         self.v_local_r = v_hartree_r + v_xc_r + vloc_r
         
-        self._v_hartree_r = v_hartree_r
-        self._v_xc_r = v_xc_r
-        
         self.hamiltonian.set_local_potential(self.v_local_r)
     
     def _compute_total_energy(self, occupations):
-        """Compute total energy."""
-        e_band = np.sum(occupations * self.evals)
-        
-        e_hartree = compute_hartree_energy(self.rho_g, self.density_gvec.norms, self.volume)
-        
+        """Direct orbital energy: T + E_loc + E_nl + E_H + E_xc + E_ion.
+
+        Every term uses the output orbitals and their density. Their
+        eigenvalues belong to the input potential, so they must not be combined
+        with output-density corrections. See pydft-book/totalenergy.tex.
+        """
+        e_kinetic = compute_kinetic_energy(
+            self.evecs, occupations, self.gvec.get_kinetic_energies())
+
+        full_projectors = self.nlpot.get_full_projectors(np.zeros(3))
+        e_nonlocal = 0.0
+        for n, occ in enumerate(occupations):
+            if abs(occ) < 1e-10:
+                continue
+            psi = self.evecs[:, n]
+            e_nonlocal += occ * np.vdot(
+                psi, self._apply_vnl(psi, full_projectors)).real
+
+        e_local = compute_local_potential_energy(
+            self.rho_g, self.vloc_g_atomic, self.volume)
+        e_hartree = compute_hartree_energy(
+            self.rho_g, self.density_gvec.norms, self.volume)
+
         rho_real = np.maximum(np.real(self.rho_r), 1e-20)
-        from src.xc import compute_xc_energy, compute_xc_potential_energy
         e_xc = compute_xc_energy(rho_real, self._exc_r, self.volume, self.n_fft)
-        e_vxc = compute_xc_potential_energy(rho_real, self._v_xc_r, self.volume, self.n_fft)
-        
-        e_total = e_band - e_hartree + e_xc - e_vxc + self.ewald.energy
-        
-        return e_total
-    
+
+        return (e_kinetic + e_local + e_nonlocal + e_hartree + e_xc
+                + self.ewald.energy)
+
     def _print_results(self, e_total, occupations):
         """Print final results."""
         print("\n" + "=" * 70)

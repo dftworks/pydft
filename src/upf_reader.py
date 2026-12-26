@@ -35,6 +35,8 @@ class UPFPseudopotential:
         rhoatom: Atomic charge density
         rhocore: Core charge density (for NLCC)
         has_nlcc: Whether non-linear core correction is present
+        pseudo_type: Type in the header ('NC', 'US', 'PAW', ...; '' if absent)
+        is_ultrasoft, is_paw, is_coulomb, has_so: Header flags
     """
     
     def __init__(self, filename=None):
@@ -56,6 +58,11 @@ class UPFPseudopotential:
         self.rhoatom = np.array([])
         self.rhocore = np.array([])
         self.has_nlcc = False
+        self.pseudo_type = ""
+        self.is_ultrasoft = False
+        self.is_paw = False
+        self.is_coulomb = False
+        self.has_so = False
         
         if filename is not None:
             self.read_file(filename)
@@ -128,8 +135,20 @@ class UPFPseudopotential:
         n_proj = header.get('number_of_proj', '0')
         self.nbeta = int(n_proj)
         
-        core_corr = header.get('core_correction', 'F')
-        self.has_nlcc = core_corr.strip().upper() in ('T', 'TRUE', '.TRUE.')
+        self.has_nlcc = self._parse_flag(header, 'core_correction')
+        
+        # What kind of operator the file describes. NonlocalPotential rejects
+        # the kinds it cannot apply.
+        self.pseudo_type = header.get('pseudo_type', '').strip().upper()
+        self.is_ultrasoft = self._parse_flag(header, 'is_ultrasoft')
+        self.is_paw = self._parse_flag(header, 'is_paw')
+        self.is_coulomb = self._parse_flag(header, 'is_coulomb')
+        self.has_so = self._parse_flag(header, 'has_so')
+    
+    @staticmethod
+    def _parse_flag(header, name):
+        """Read a Fortran logical attribute; a missing one is false."""
+        return header.get(name, 'F').strip().upper() in ('T', 'TRUE', '.TRUE.')
     
     def _parse_mesh(self, mesh):
         """Parse PP_MESH element."""
