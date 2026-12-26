@@ -155,40 +155,45 @@ class NonlocalPotential:
         """Get the local potential in G-space."""
         return self.vloc_g
     
-    def compute_structure_factor_phases(self, atom_pos):
+    def compute_structure_factor_phases(self, atom_pos, gvec=None):
         """
         Compute structure factor phases for a single atom.
         
         Args:
             atom_pos: Fractional position of atom (3,)
+            gvec: GVector object (default: the Gamma-point sphere)
             
         Returns:
             Complex array of phases exp(-i G . tau)
         """
-        phases = np.zeros(self.npw, dtype=complex)
-        for ig in range(self.npw):
-            m = self.gvec.miller[ig]
+        gvec = self.gvec if gvec is None else gvec
+        phases = np.zeros(gvec.npw, dtype=complex)
+        for ig in range(gvec.npw):
+            m = gvec.miller[ig]
             phase = TWOPI * (m[0]*atom_pos[0] + m[1]*atom_pos[1] + m[2]*atom_pos[2])
             phases[ig] = np.exp(-1j * phase)
         return phases
     
-    def get_full_projectors(self, k_cart):
+    def get_full_projectors(self, k_cart, gvec=None):
         """
         Precompute all beta_lm(k+G) * structure_factor(G) projectors for a k-point.
         
         Args:
             k_cart: k-vector in Cartesian coordinates (3,)
+            gvec: GVector object holding the plane waves of this k-point
+                (default: the Gamma-point sphere)
             
         Returns:
             List of tuples (projector_g, d_ii) for all lm and all atoms.
         """
-        beta_radial, kg_cart = self.get_beta_kg(k_cart)
+        gvec = self.gvec if gvec is None else gvec
+        beta_radial, kg_cart = self.get_beta_kg(k_cart, gvec)
         
         full_projectors = []
         
         for atom_pos in self.atom_positions:
-            phases = self.compute_structure_factor_phases(atom_pos)
-            tau_cart = atom_pos @ self.gvec.lattice.vectors
+            phases = self.compute_structure_factor_phases(atom_pos, gvec)
+            tau_cart = atom_pos @ gvec.lattice.vectors
             phases *= np.exp(-1j * np.dot(k_cart, tau_cart))
             
             for ibeta in range(self.psp.nbeta):
@@ -227,12 +232,13 @@ class NonlocalPotential:
         
         return vnl_psi
     
-    def get_beta_kg(self, k_cart):
+    def get_beta_kg(self, k_cart, gvec=None):
         """
         Compute beta projectors for a specific k-point.
         
         Args:
             k_cart: k-vector in Cartesian coordinates (3,)
+            gvec: GVector object (default: the Gamma-point sphere)
             
         Returns:
             Tuple of (beta_kg, kg_cart):
@@ -240,13 +246,9 @@ class NonlocalPotential:
                 kg_cart: Array of k+G Cartesian vectors (npw, 3)
         """
         # Compute k+G for all G-vectors
-        kg_cart = np.zeros((self.npw, 3))
-        kg_norms = np.zeros(self.npw)
-        
-        for ig in range(self.npw):
-            kpg = k_cart + self.gvec.cart[ig]
-            kg_cart[ig] = kpg
-            kg_norms[ig] = np.linalg.norm(kpg)
+        gvec = self.gvec if gvec is None else gvec
+        kg_cart = gvec.cart + np.asarray(k_cart)
+        kg_norms = np.linalg.norm(kg_cart, axis=1)
         
         beta_kg = self._compute_beta_g(kg_norms)
         return beta_kg, kg_cart
