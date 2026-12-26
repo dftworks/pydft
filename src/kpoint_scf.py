@@ -143,7 +143,8 @@ class KPointSCF:
             n_electrons: Number of electrons
             n_bands: Number of bands to compute
             vloc_g: Local potential in G-space (complex array)
-            nlpot: NonlocalPotential object (optional)
+            nlpot: NonlocalPotential, or PseudopotentialSet for several
+                elements (optional)
             ewald_energy: Ion-ion energy
             atom_positions: Fractional positions (natoms, 3). When given, the
                 density is symmetrized with the operations of the crystal.

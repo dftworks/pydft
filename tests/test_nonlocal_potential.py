@@ -7,6 +7,8 @@ from src.lattice import Lattice
 from src.gvector import GVector
 from src.upf_reader import UPFPseudopotential
 from src.nonlocal_potential import NonlocalPotential, PseudopotentialSet
+from src.crystal import Crystal
+from src.kpoint_scf import KPointSCF
 
 
 @pytest.fixture
@@ -85,3 +87,84 @@ def test_nonlocal_wrapper_translation_and_hermiticity(psp):
                                atol=1e-12)  # Floating-point projector contractions.
     assert np.vdot(phi, applied) == pytest.approx(
         np.vdot(origin.apply_vnl_k(phi, k), psi), abs=1e-12)
+
+
+def _run_two_atom_scf(lattice, vloc_g, nlpot, positions, species):
+    np.random.seed(3)
+    gvec = GVector(lattice, 2.0)
+    solver = KPointSCF(lattice, gvec, lattice.volume, 8, 5, vloc_g, nlpot=nlpot,
+                       atom_positions=positions, species=species)
+    solver.setup_kpoints(2, 1, 1, shift=(1, 0, 0))
+    with pytest.warns(RuntimeWarning, match="did not converge"):
+        energy = solver.run(max_iter=3, verbose=False, smearing="fixed")
+    return solver, energy
+
+
+def test_kpoint_scf_accepts_a_pseudopotential_set(psp):
+    """Two labels for the same element must reproduce the one-element run."""
+    lattice = Lattice.fcc(10.26)
+    positions = np.array([[0, 0, 0], [.25, .25, .25]])
+    gvec = GVector(lattice, 2.0)
+    density_gvec = GVector(lattice, 8.0)
+    single = NonlocalPotential(psp, positions, gvec, lattice.volume)
+    crystal = Crystal(lattice, [("A", positions[0], 4), ("B", positions[1], 4)])
+    potentials = PseudopotentialSet()
+    potentials.pseudopotentials.update(A=psp, B=psp)
+    potentials.setup_for_crystal(crystal, gvec, lattice.volume)
+
+    # The k-point basis differs from the Gamma-point one.
+    _, reference = _run_two_atom_scf(
+        lattice, single.get_vloc_g(), single, positions, ["A", "B"])
+    solver, energy = _run_two_atom_scf(
+        lattice, potentials.get_total_vloc_g(density_gvec), potentials,
+        positions, crystal.get_symbols())
+
+    assert solver.kpoints[0].npw != gvec.npw
+    assert energy == pytest.approx(reference, abs=1e-10)
+
+
+def test_pseudopotential_set_applies_each_element_at_its_own_atoms(psp):
+    lattice = Lattice.fcc(10.26)
+    positions = np.array([[0, 0, 0], [.25, .25, .25]])
+    gvec = GVector(lattice, 2.0)
+    other = UPFPseudopotential(
+        Path(__file__).resolve().parents[1]/'pot/Si-sr.upf')
+    other.dij = 0.5 * other.dij
+    potentials = PseudopotentialSet()
+    potentials.pseudopotentials.update(A=psp, B=other)
+    potentials.setup_for_crystal(
+        Crystal(lattice, [("A", positions[0], 4), ("B", positions[1], 4)]),
+        gvec, lattice.volume)
+
+    k = np.array([.2, .1, 0]) @ lattice.reciprocal_vectors
+    gvec_k = GVector(lattice, 2.0, k)
+    psi = np.random.default_rng(2).normal(size=gvec_k.npw).astype(complex)
+    expected = sum(
+        pot.apply_vnl(psi, pot.get_full_projectors(k, gvec_k))
+        for pot in (NonlocalPotential(psp, positions[:1], gvec, lattice.volume),
+                    NonlocalPotential(other, positions[1:], gvec, lattice.volume)))
+
+    np.testing.assert_allclose(
+        potentials.apply_vnl(psi, potentials.get_full_projectors(k, gvec_k)),
+        expected, atol=1e-12)
+
+
+def test_pseudopotential_set_without_species_is_an_error():
+    with pytest.raises(RuntimeError, match="setup_for_crystal"):
+        PseudopotentialSet().get_full_projectors(np.zeros(3))
+
+
+def test_setting_up_a_second_crystal_drops_the_first(psp):
+    lattice = Lattice.fcc(10.26)
+    gvec = GVector(lattice, 1.0)
+    atom_a = ("A", [0, 0, 0], 4)
+    potentials = PseudopotentialSet()
+    potentials.pseudopotentials.update(A=psp, B=psp)
+    potentials.setup_for_crystal(
+        Crystal(lattice, [atom_a, ("B", [.25, .25, .25], 4)]),
+        gvec, lattice.volume)
+    potentials.setup_for_crystal(
+        Crystal(lattice, [atom_a]), gvec, lattice.volume)
+
+    assert potentials.get_total_valence_electrons() == 4
+    assert len(potentials.get_full_projectors(np.zeros(3))) == 8

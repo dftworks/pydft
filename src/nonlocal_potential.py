@@ -89,6 +89,22 @@ class NonlocalPotential:
     @staticmethod
     def _validate_supported_upf_data(psp):
         """Reject UPF features that this implementation cannot apply exactly."""
+        pseudo_type = getattr(psp, "pseudo_type", "")
+        # 'SL' (semilocal) files are norm-conserving too. Files without a type
+        # are judged by their flags alone.
+        if (pseudo_type not in ("", "NC", "SL")
+                or getattr(psp, "is_ultrasoft", False)
+                or getattr(psp, "is_paw", False)
+                or getattr(psp, "is_coulomb", False)):
+            raise NotImplementedError(
+                f"UPF pseudopotential type {pseudo_type or 'unspecified'!r} is "
+                "not supported; only norm-conserving files are. Ultrasoft and "
+                "PAW files need an overlap operator and augmentation charges, "
+                "and bare Coulomb files have no tabulated potential.")
+        if getattr(psp, "has_so", False):
+            raise NotImplementedError(
+                "UPF spin-orbit projectors (has_so) are not supported; "
+                "use a scalar-relativistic file.")
         if getattr(psp, "has_nlcc", False):
             raise NotImplementedError(
                 "UPF non-linear core correction (PP_NLCC) is not supported; "
@@ -286,7 +302,13 @@ class PseudopotentialSet:
     Manages pseudopotentials for multiple atomic species.
     
     This class handles systems with multiple elements, each having
-    its own pseudopotential file.
+    its own pseudopotential file. The non-local operator is the sum over
+    elements, V_nl = sum_s V_nl^s, so its projector list is the elements'
+    lists joined together.
+    
+    After ``setup_for_crystal`` the set can be passed to ``KPointSCF`` as
+    ``nlpot``, like a single ``NonlocalPotential``. The matching local
+    potential is ``get_total_vloc_g(density_gvec)``.
     """
     
     def __init__(self):
@@ -321,7 +343,9 @@ class PseudopotentialSet:
                 atoms_by_element[atom.symbol] = []
             atoms_by_element[atom.symbol].append(atom.position)
         
-        # Create NonlocalPotential for each element
+        # Create NonlocalPotential for each element, dropping those of any
+        # crystal set up earlier.
+        self.nonlocal_pots = {}
         for element, positions in atoms_by_element.items():
             if element not in self.pseudopotentials:
                 raise ValueError(f"No pseudopotential loaded for element {element}")
@@ -356,13 +380,20 @@ class PseudopotentialSet:
             vloc_total += nlpot.get_vloc_g()[source_indices]
         return vloc_total
     
-    def get_all_full_projectors(self, k_cart):
+    def get_all_full_projectors(self, k_cart, gvec=None):
         """
         Precompute all projectors for all species for a k-point.
+        
+        Args:
+            k_cart: k-vector in Cartesian coordinates (3,)
+            gvec: GVector object holding the plane waves of this k-point
+                (default: the Gamma-point sphere)
         """
+        if not self.nonlocal_pots:
+            raise RuntimeError("No species set up; call setup_for_crystal() first.")
         all_projectors = []
         for nlpot in self.nonlocal_pots.values():
-            all_projectors.extend(nlpot.get_full_projectors(k_cart))
+            all_projectors.extend(nlpot.get_full_projectors(k_cart, gvec))
         return all_projectors
 
     def apply_vnl_all(self, psi_g, full_projectors=None, k_cart=None):
@@ -382,6 +413,10 @@ class PseudopotentialSet:
             vnl_psi += d_ii * proj * proj_g
             
         return vnl_psi
+    
+    # Same names as in NonlocalPotential, so KPointSCF can use either class.
+    get_full_projectors = get_all_full_projectors
+    apply_vnl = apply_vnl_all
     
     def get_total_valence_electrons(self):
         """Get total number of valence electrons."""

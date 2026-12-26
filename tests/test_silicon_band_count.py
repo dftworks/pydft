@@ -1,9 +1,11 @@
-"""Silicon examples size occupations and gap indices from electron count."""
+"""Example drivers size occupations and gap indices from electron count."""
 import numpy as np
 import pytest
 
+from src.graphene_example import GrapheneSCF
 from src.silicon_example import SiliconSCF
 from src.silicon_bandstructure import SiliconBandStructure
+from src.silicon_upf import SiliconUPF
 
 
 @pytest.mark.parametrize("n_bands", [6, 10])
@@ -29,7 +31,8 @@ def test_silicon_bandstructure_runs_with_nondefault_band_count(n_bands):
     assert evals.shape == (n_bands,)
 
 
-@pytest.mark.parametrize("cls", [SiliconSCF, SiliconBandStructure])
-def test_silicon_examples_reject_too_few_bands(cls):
+@pytest.mark.parametrize(
+    "cls", [SiliconSCF, SiliconBandStructure, GrapheneSCF, SiliconUPF])
+def test_examples_reject_too_few_bands(cls):
     with pytest.raises(ValueError, match="cannot hold 8 electrons"):
         cls(ecut=2.0, n_bands=3)
