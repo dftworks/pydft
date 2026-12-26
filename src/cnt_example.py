@@ -45,7 +45,8 @@ from src.hartree import compute_hartree_potential, compute_hartree_energy
 from src.total_energy import compute_kinetic_energy
 from src.smearing import create_smearing, find_fermi_level
 from src.hamiltonian import Hamiltonian, g_to_r
-from src.eigensolver import PCGEigensolver, random_initial_guess
+from src.eigensolver import (
+    PCGEigensolver, random_initial_guess, warn_unconverged_bands)
 from src.mixing import LinearMixer
 from src.pseudopotential import create_periodic_gaussian_model_potential
 
@@ -272,7 +273,7 @@ class CarbonNanotubeSCF:
             self._build_potential()
 
             eigensolver = PCGEigensolver(self.npw, self.n_bands)
-            eigensolver.solve(
+            n_converged, _ = eigensolver.solve(
                 ham_apply=self.hamiltonian.apply,
                 ham_diag=self.hamiltonian.get_diagonal(),
                 evecs=self.evecs,
@@ -314,6 +315,7 @@ class CarbonNanotubeSCF:
 
             energy_old = energy
 
+        warn_unconverged_bands(n_converged, self.n_bands, "Last SCF step")
         if not self.converged:
             print("-" * 50)
             print(f"SCF did not converge in {max_iter} iterations")

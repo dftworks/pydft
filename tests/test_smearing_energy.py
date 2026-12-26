@@ -4,7 +4,8 @@ import pytest
 from src.gvector import GVector
 from src.kpoint_scf import KPointSCF
 from src.lattice import Lattice
-from src.smearing import FermiDirac, Gaussian, MethfesselPaxton
+from src.smearing import (
+    FermiDirac, FixedOccupation, Gaussian, MethfesselPaxton, find_fermi_level)
 
 
 def make_two_level_solver():
@@ -115,3 +116,19 @@ def test_methfessel_paxton_correction_is_consistent_with_occupations(order):
     np.testing.assert_allclose(
         derivative, -smearing.sigma * x * occupation_derivative, atol=2e-9
     )
+
+
+def test_fixed_occupations_share_levels_split_by_solver_noise():
+    # The eigensolver resolves levels to about 1e-7 Ha.
+    evals = np.array([0.0, 0.1, 0.1 + 1e-9, 0.1 - 1e-7, 0.2])
+    mu, occupations = find_fermi_level(evals, 1.0, 4, FixedOccupation())
+
+    np.testing.assert_allclose(occupations, [2, 2/3, 2/3, 2/3, 0])
+    assert mu == evals[:4].max()
+
+
+def test_fixed_occupations_keep_distinct_levels_apart():
+    evals = np.array([0.0, 0.1, 0.1 + 1e-5])
+    _, occupations = find_fermi_level(evals, 1.0, 4, FixedOccupation())
+
+    np.testing.assert_allclose(occupations, [2, 2, 0])

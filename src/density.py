@@ -21,9 +21,10 @@ def compute_density(evecs, occupations, gvector, fft_shape, volume,
     
     Args:
         evecs: Wavefunctions in G-space, shape (npw, nbands) or 
-               (nk, npw, nbands) for multiple k-points
+               (nk, npw, nbands) for multiple k-points. When each k-point has
+               its own plane waves, a list of nk arrays (npw_k, nbands)
         occupations: Occupation numbers, shape (nbands,) or (nk, nbands)
-        gvector: GVector object
+        gvector: GVector object, or a list with one GVector per k-point
         fft_shape: FFT grid shape (n1, n2, n3)
         volume: Cell volume
         k_weights: K-point weights, scalar or array of shape (nk,)
@@ -37,17 +38,27 @@ def compute_density(evecs, occupations, gvector, fft_shape, volume,
     Returns:
         rho_r: Electron density in real space, shape fft_shape
     """
-    evecs = np.asarray(evecs)
     occupations = np.asarray(occupations)
-    if evecs.ndim not in (2, 3):
-        raise ValueError(
-            f"evecs must have ndim 2 or 3, got shape {evecs.shape}"
-        )
+    if isinstance(evecs, (list, tuple)):
+        evecs = [np.asarray(evecs_k) for evecs_k in evecs]
+        if (not evecs or any(evecs_k.ndim != 2 for evecs_k in evecs)
+                or len({evecs_k.shape[1] for evecs_k in evecs}) != 1):
+            raise ValueError(
+                "A list of evecs needs one (npw_k, nbands) array per k-point."
+            )
+        single_k = False
+    else:
+        evecs = np.asarray(evecs)
+        if evecs.ndim not in (2, 3):
+            raise ValueError(
+                f"evecs must have ndim 2 or 3, got shape {evecs.shape}"
+            )
+        single_k = evecs.ndim == 2
 
     rho_r = np.zeros(fft_shape, dtype=float)
     
     # Handle single k-point case
-    if evecs.ndim == 2:
+    if single_k:
         if occupations.ndim != 1:
             raise ValueError(
                 "For single-k input, occupations must have shape (nbands,)."
@@ -70,8 +81,12 @@ def compute_density(evecs, occupations, gvector, fft_shape, volume,
     
     else:
         # Multiple k-points
-        nk = evecs.shape[0]
-        nbands = evecs.shape[2]
+        nk = len(evecs)
+        nbands = evecs[0].shape[1]
+        gvectors = (list(gvector) if isinstance(gvector, (list, tuple))
+                    else [gvector] * nk)
+        if len(gvectors) != nk:
+            raise ValueError(f"Got {len(gvectors)} GVectors for {nk} k-points.")
         if occupations.ndim == 2 and occupations.shape != (nk, nbands):
             raise ValueError(
                 "For multi-k input, occupations must be (nk, nbands) "
@@ -100,7 +115,7 @@ def compute_density(evecs, occupations, gvector, fft_shape, volume,
                     continue
                 
                 # Weighted k-point contribution: w_k f_nk |psi_nk(r)|^2.
-                psi_r = g_to_r(evecs[ik, :, iband], gvector, fft_shape, volume)
+                psi_r = g_to_r(evecs[ik][:, iband], gvectors[ik], fft_shape, volume)
                 
                 # Add to density with k-weight
                 rho_r += k_weights[ik] * occ * np.abs(psi_r)**2

@@ -27,7 +27,7 @@ class UPFPseudopotential:
         nbeta: Number of projectors
         mmax: Radial mesh size
         rad: Radial grid points
-        rab: dr for integration (r * d_log_r for log grids)
+        rab: Mesh derivative dr/di, with i the mesh index
         vloc: Local potential V_loc(r) in Hartree
         beta: List of projector functions beta_l(r)
         lbeta: Angular momentum for each projector
@@ -233,7 +233,6 @@ class UPFPseudopotential:
         r = self.rad
         vloc = self.vloc
         zion = self.zion
-        rab = self.rab
         
         # G = 0: integrate r * (r*V_loc + Z)
         work = r * (r * vloc + zion)
@@ -300,11 +299,8 @@ class UPFPseudopotential:
         return beta_kg
     
     def _integrate_radial(self, work):
-        """Integrate on radial grid using Simpson's rule with rab weights."""
-        if len(self.rab) == len(work):
-            return simpson(work, x=self.rad)
-        else:
-            return simpson(work, x=self.rad)
+        """Integrate over r with Simpson's rule on the tabulated radial grid."""
+        return simpson(work, x=self.rad)
     
     def get_dfact(self, ibeta):
         """Get D_ij diagonal element for projector ibeta."""

@@ -20,6 +20,10 @@ Build and maintain a pedagogical Python DFT implementation (`pydft`) and a compa
 
 ## Documentation Rules
 - Each chapter should answer:
+  - What physical or numerical question does this step solve?
+  - Which equations and approximations does it use, and in which units?
+  - Where is it implemented in `pydft`?
+  - How can the reader check that the result is right?
 
 ## Quality Bar
 - No silent failures.

@@ -95,7 +95,7 @@ def slater_exchange(rho):
     Slater (Dirac) exchange functional.
 
     epsilon_x = -3/4 * (3*rho/pi)^(1/3)
-    V_x = -4/3 * epsilon_x / rho = -(3*rho/pi)^(1/3)
+    V_x = 4/3 * epsilon_x = -(3*rho/pi)^(1/3)
 
     Args:
         rho: Electron density (positive)
@@ -120,7 +120,8 @@ def slater_exchange(rho):
     The exchange potential is V_x = d(ρε_x)/dρ:
         V_x = ε_x + ρ × dε_x/dρ = ε_x × (1 + 1/3) = (4/3)ε_x
 
-    So V_x = -(3ρ/π)^{1/3}  (Slater's Xα potential with α=1)
+    So V_x = -(3ρ/π)^{1/3}  (Slater's Xα potential with α=2/3;
+    Slater's own averaged exchange potential has α=1)
     """
     # Exchange coefficient: c_x = -(3/π)^{1/3}
     cx = -(3.0 / PI) ** (1.0 / 3.0)

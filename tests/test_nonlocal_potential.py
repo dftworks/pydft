@@ -168,3 +168,17 @@ def test_setting_up_a_second_crystal_drops_the_first(psp):
 
     assert potentials.get_total_valence_electrons() == 4
     assert len(potentials.get_full_projectors(np.zeros(3))) == 8
+
+
+def test_apply_vnl_k_uses_the_basis_of_the_kpoint(psp):
+    lattice = Lattice.fcc(10.26)
+    potential = NonlocalPotential(
+        psp, [[0, 0, 0]], GVector(lattice, 1.0), lattice.volume)
+    k = 0.5 * lattice.reciprocal_vectors[0]
+    gvec = GVector(lattice, 1.0, k)
+    assert gvec.npw != potential.gvec.npw
+    psi = np.random.default_rng(2).normal(size=gvec.npw).astype(complex)
+
+    np.testing.assert_allclose(
+        potential.apply_vnl_k(psi, k, gvec),
+        potential.apply_vnl(psi, potential.get_full_projectors(k, gvec)))

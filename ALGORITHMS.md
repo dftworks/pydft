@@ -82,15 +82,17 @@ This determines the number of plane waves (basis size).
 ### G-Vector Generation Algorithm
 
 ```python
-def generate_gvectors(b1, b2, b3, ecut):
-    """Generate G-vectors within energy cutoff."""
+def generate_gvectors(a1, a2, a3, b1, b2, b3, ecut):
+    """Generate the G-vectors with |G|^2/2 < ecut (the basis at Gamma)."""
     gmax = sqrt(2 * ecut)
     gvectors = []
     
-    # Determine max Miller indices
-    n1_max = int(gmax / norm(b1)) + 1
-    n2_max = int(gmax / norm(b2)) + 1
-    n3_max = int(gmax / norm(b3)) + 1
+    # Determine max Miller indices. Since n_i = G.a_i / (2*pi), the bound is
+    # |n_i| <= gmax*|a_i|/(2*pi). Using gmax/|b_i| instead misses vectors in
+    # nonorthogonal cells.
+    n1_max = int(gmax * norm(a1) / (2*pi)) + 1
+    n2_max = int(gmax * norm(a2) / (2*pi)) + 1
+    n3_max = int(gmax * norm(a3) / (2*pi)) + 1
     
     for n1 in range(-n1_max, n1_max + 1):
         for n2 in range(-n2_max, n2_max + 1):
@@ -122,7 +124,7 @@ Algorithm: SCF Loop
    f. Compute new density: rho_new(r) = sum_i f_i |psi_i(r)|^2
    g. Mix densities: rho_next = mix(rho_old, rho_new)
    h. Check both energy change and RMS output-minus-input density residual
-4. Compute forces and stresses (if needed)
+4. Report the total energy and eigenvalues
 ```
 
 ### Convergence Criteria
@@ -548,22 +550,22 @@ $$\langle A \rangle = \frac{1}{V_{BZ}}\int_{BZ} A(\mathbf{k}) d\mathbf{k} \appro
 
 ### Monkhorst-Pack Mesh
 
-The standard method for generating k-points:
+The code uses uniform meshes that contain Gamma, with an optional half-step shift along each axis:
 
-$$\mathbf{k}_i = \frac{2n_i - N_i - 1}{2N_i}\mathbf{b}_i + s_i$$
+$$\mathbf{k} = \sum_{i=1}^{3} \frac{n_i + s_i/2}{N_i}\mathbf{b}_i, \qquad n_i = 0, ..., N_i - 1, \quad s_i \in \{0, 1\}$$
 
-where $n_i = 1, ..., N_i$, $\mathbf{b}_i$ are reciprocal lattice vectors, and $s_i$ is an optional shift.
+where $\mathbf{b}_i$ are the reciprocal lattice vectors. Points beyond $1/2$ are equivalent to points at negative coordinates. The original formula of Monkhorst and Pack, $(2n_i - N_i - 1)/(2N_i)$ with $n_i = 1, ..., N_i$, gives an equivalent mesh to $s_i = 0$ for odd $N_i$ and to $s_i = 1$ for even $N_i$.
 
 ```python
-def monkhorst_pack(n1, n2, n3, shift=False):
-    """Generate Monkhorst-Pack k-point mesh."""
+def monkhorst_pack(n1, n2, n3, shift=(0, 0, 0)):
+    """Generate a uniform k-point mesh in fractional coordinates."""
     k_points = []
     for i in range(n1):
         for j in range(n2):
             for k in range(n3):
-                k1 = (2*i - n1 + 1) / (2*n1)
-                k2 = (2*j - n2 + 1) / (2*n2)
-                k3 = (2*k - n3 + 1) / (2*n3)
+                k1 = (i + 0.5*shift[0]) / n1
+                k2 = (j + 0.5*shift[1]) / n2
+                k3 = (k + 0.5*shift[2]) / n3
                 k_points.append([k1, k2, k3])
     return k_points
 ```
@@ -632,7 +634,9 @@ where $j_\ell$ is the spherical Bessel function.
 
 For multiple atoms:
 
-$$V_{ps}^{tot}(\mathbf{G}) = \sum_\alpha V_{ps}^\alpha(G) e^{i\mathbf{G}\cdot\mathbf{R}_\alpha}$$
+$$V_{ps}^{tot}(\mathbf{G}) = \sum_\alpha V_{ps}^\alpha(G) e^{-i\mathbf{G}\cdot\mathbf{R}_\alpha}$$
+
+The minus sign belongs to the convention $V(\mathbf{r}) = \sum_\mathbf{G} V(\mathbf{G}) e^{i\mathbf{G}\cdot\mathbf{r}}$ used throughout.
 
 ---
 
@@ -676,7 +680,7 @@ Initialize density (atomic superposition)
 +-------------------------------+
        |
        v
-Output: Total energy, Eigenvalues, Forces, Stress
+Output: Total energy, Eigenvalues
 ```
 
 ---
@@ -699,7 +703,10 @@ frequency; `GVector.get_fft_grid_size()` therefore defaults to factor 4.
 
 The main Gamma and k-point SCF drivers evaluate the direct output-orbital
 internal energy. They expose `converged`, `iterations`, and `density_residual`
-and warn on iteration exhaustion. Their energy does not include `-TS`.
+and warn on iteration exhaustion or unconverged bands. `SCFSolver` fills whole
+bands, so its energy needs no smearing term. `KPointSCF` keeps the internal
+energy in `internal_energy`; the `total_energy` it returns includes the
+smearing correction, which is `-TS` for Fermi-Dirac occupations.
 The occupations returned by Methfessel-Paxton smearing are signed integration
 weights: clipping them destroys the moment cancellation and charge balance.
 

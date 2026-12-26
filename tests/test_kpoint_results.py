@@ -56,3 +56,16 @@ def test_print_results_before_run_has_clear_error():
 
     with pytest.raises(RuntimeError, match=r"call run\(\) first"):
         solver.print_results()
+
+
+def test_thermal_tails_do_not_hide_the_gap(capsys):
+    # Silicon on a coarse mesh: mu lies mid-gap, 0.23 eV from both band edges.
+    # At 300 K that leaves about 3e-4 electrons in the lowest empty level.
+    solver = result_solver(2.0, [2.0, 0.0])
+    kdata = solver.kpoints[0]
+    kdata.evals = np.array([0.0, 0.46 / HA_TO_EV])
+    solver._update_occupations("fd", temperature=300.0)
+    assert 1e-5 < kdata.occupations[1] < 1e-3
+
+    assert solver.print_results() == pytest.approx(0.46)
+    assert "Band gap:" in capsys.readouterr().out

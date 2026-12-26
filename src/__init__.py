@@ -15,7 +15,7 @@ Modules:
     hartree: Hartree potential computation
     hamiltonian: Kohn-Sham Hamiltonian application
     eigensolver: Preconditioned Conjugate Gradient solver
-    mixing: Density mixing (Broyden, linear)
+    mixing: Density mixing (linear, Broyden, Pulay)
     smearing: Occupation smearing (Fermi-Dirac, Gaussian, MP)
     density: Electron density computation
     ewald: Ewald summation for ion-ion energy
@@ -70,7 +70,7 @@ from .hamiltonian import Hamiltonian, g_to_r, r_to_g
 from .eigensolver import PCGEigensolver, random_initial_guess
 
 # Density mixing
-from .mixing import BroydenMixer, LinearMixer
+from .mixing import BroydenMixer, LinearMixer, PulayMixer
 
 # Smearing
 from .smearing import (
@@ -134,7 +134,7 @@ __all__ = [
     "PCGEigensolver", "random_initial_guess",
     
     # Mixing
-    "BroydenMixer", "LinearMixer",
+    "BroydenMixer", "LinearMixer", "PulayMixer",
     
     # Smearing
     "FermiDirac", "Gaussian", "MethfesselPaxton", "FixedOccupation",

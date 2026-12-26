@@ -25,6 +25,7 @@ def make_solver():
         values, vectors = np.linalg.eigh(matrix)
         kdata.evals = values[:s.n_bands]
         kdata.evecs = vectors[:, :s.n_bands]
+        return s.n_bands  # number of converged bands
     s._solve_eigenvalue = exact_solve
     return s
 

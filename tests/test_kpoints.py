@@ -108,3 +108,12 @@ def test_high_symmetry_label_positions_match_path_distances():
 def test_high_symmetry_path_rejects_unknown_labels():
     with pytest.raises(ValueError, match="Unknown high-symmetry point"):
         high_symmetry_path(Lattice.cubic(1.0), "GXQ")
+
+
+@pytest.mark.parametrize("lattice", [
+    Lattice.fcc(1.0),
+    Lattice(np.diag([1.0, 1.0, 2.0])),
+])
+def test_high_symmetry_path_rejects_other_lattices(lattice):
+    with pytest.raises(ValueError, match="only simple cubic"):
+        high_symmetry_path(lattice, "GX")

@@ -30,9 +30,9 @@ from src.gvector import GVector
 from src.xc import lda_xc, compute_xc_energy
 from src.hartree import compute_hartree_potential, compute_hartree_energy
 from src.total_energy import compute_kinetic_energy
-from src.smearing import create_smearing, find_fermi_level
 from src.hamiltonian import Hamiltonian, g_to_r
-from src.eigensolver import PCGEigensolver, random_initial_guess
+from src.eigensolver import (
+    PCGEigensolver, random_initial_guess, warn_unconverged_bands)
 from src.mixing import LinearMixer
 from src.pseudopotential import create_periodic_gaussian_model_potential
 
@@ -171,9 +171,6 @@ class GrapheneSCF:
         # iterations and alpha=0.1 in about 100; alpha=0.3 does not settle.
         self.mixer = LinearMixer(alpha=0.2)
 
-        # Smearing (Gaussian, broader than for Si because graphene is a semimetal)
-        self.smearing = create_smearing('gaussian', sigma=0.02)
-
         # Storage
         self.evecs = None
         self.evals = None
@@ -201,7 +198,9 @@ class GrapheneSCF:
         self.evecs = random_initial_guess(self.npw, self.n_bands)
         self.evals = np.zeros(self.n_bands)
 
-        # Fixed occupations (4 occupied bands with 2 electrons each)
+        # Fixed occupations (4 occupied bands with 2 electrons each). They are
+        # valid here because the bands at Gamma have a gap. A k-mesh that comes
+        # near the Dirac point at K needs smearing instead.
         self.occupations = np.zeros(self.n_bands)
         n_occ = self.n_electrons // 2
         self.occupations[:n_occ] = 2.0
@@ -227,7 +226,7 @@ class GrapheneSCF:
             self._build_potential()
 
             # Solve eigenvalue problem
-            self.eigensolver.solve(
+            n_converged, _ = self.eigensolver.solve(
                 ham_apply=self.hamiltonian.apply,
                 ham_diag=self.hamiltonian.get_diagonal(),
                 evecs=self.evecs,
@@ -271,6 +270,7 @@ class GrapheneSCF:
 
             energy_old = energy
 
+        warn_unconverged_bands(n_converged, self.n_bands, "Last SCF step")
         if not self.converged:
             print("-" * 50)
             print(f"SCF did not converge in {max_iter} iterations")

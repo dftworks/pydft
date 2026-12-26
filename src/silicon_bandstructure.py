@@ -32,7 +32,8 @@ from src.gvector import GVector
 from src.xc import lda_xc
 from src.hartree import compute_hartree_potential
 from src.hamiltonian import Hamiltonian
-from src.eigensolver import PCGEigensolver, random_initial_guess
+from src.eigensolver import (
+    PCGEigensolver, random_initial_guess, warn_unconverged_bands)
 from src.mixing import LinearMixer
 from src.silicon_example import create_silicon_potential
 from src.smearing import create_smearing, find_fermi_level
@@ -235,7 +236,7 @@ class SiliconBandStructure:
             self._build_potential()
             
             # Solve eigenvalue problem
-            eigensolver.solve(
+            n_converged, _ = eigensolver.solve(
                 ham_apply=self.hamiltonian.apply,
                 ham_diag=self.hamiltonian.get_diagonal(),
                 evecs=evecs,
@@ -286,6 +287,7 @@ class SiliconBandStructure:
             
             energy_old = energy
 
+        warn_unconverged_bands(n_converged, self.n_bands, "Last SCF step")
         if not self.converged:
             warnings.warn(
                 f"SCF did not converge after {self.iterations} iterations; "
@@ -309,8 +311,17 @@ class SiliconBandStructure:
         self.v_local_r = v_hartree_r + v_xc_r + self.v_ext
         self.hamiltonian.set_local_potential(self.v_local_r)
     
-    def compute_bands(self, path_labels=['L', 'G', 'X', 'W', 'K', 'G'], npts=15):
-        """Compute band structure along k-path."""
+    def compute_bands(self, path_labels=['L', 'G', 'X', 'W', 'K', 'G'], npts=15,
+                      max_iter=3000):
+        """Compute band structure along k-path.
+
+        Args:
+            path_labels: High-symmetry points that define the path
+            npts: Number of k-points per segment
+            max_iter: Maximum eigensolver iterations per band. Each k-point
+                starts from random orbitals, and a few nearly degenerate bands
+                need far more iterations than the rest.
+        """
         print("\n" + "-" * 60)
         print("Step 2: Computing band structure")
         print("-" * 60)
@@ -333,6 +344,7 @@ class SiliconBandStructure:
         
         # Compute eigenvalues at each k-point
         bands = np.zeros((nk, self.n_bands))
+        total_converged = 0
         
         print("Computing eigenvalues...")
         for ik in range(nk):
@@ -350,17 +362,20 @@ class SiliconBandStructure:
             evals = np.zeros(self.n_bands)
             
             eigensolver = PCGEigensolver(gvec_k.npw, self.n_bands)
-            eigensolver.solve(
+            n_converged, _ = eigensolver.solve(
                 ham_apply=self.hamiltonian.apply,
                 ham_diag=self.hamiltonian.get_diagonal(),
                 evecs=evecs,
                 evals=evals,
                 tol=1e-8,
-                max_iter=200
+                max_iter=max_iter
             )
             
             # Sort eigenvalues (they should already be sorted, but ensure it)
             bands[ik] = np.sort(evals)
+            total_converged += n_converged
+        warn_unconverged_bands(total_converged, bands.size,
+                               "Band structure, all k-points")
         
         print("Done!")
         
