@@ -217,7 +217,8 @@ class SiliconUPF:
             n_bands=self.n_bands,
             vloc_g=self.vloc_g_atomic,
             nlpot=self.nlpot,
-            ewald_energy=self.ewald.energy
+            ewald_energy=self.ewald.energy,
+            atom_positions=self.atom_positions
         )
         
         # Set up k-points
@@ -504,16 +505,12 @@ class SiliconUPF:
             
             k = k_cart[ik]
             
-            # Update 0.5*|k+G|^2 for this k-point
-            kg = np.zeros(self.npw)
-            for ig in range(self.npw):
-                kpg = k + self.gvec.cart[ig]
-                kg[ig] = 0.5 * np.sum(kpg**2)
-            
-            self.hamiltonian.kg = kg
+            # Plane waves and kinetic energies of this k-point
+            gvec_k = GVector(self.lattice, self.ecut, k)
+            self.hamiltonian.set_basis(gvec_k, k)
             
             # Precompute non-local projectors for this k-point
-            full_projectors_k = self.nlpot.get_full_projectors(k)
+            full_projectors_k = self.nlpot.get_full_projectors(k, gvec_k)
             
             # Hamiltonian with k-dependent non-local
             def ham_apply_k(psi, full_projectors=full_projectors_k):
@@ -522,10 +519,10 @@ class SiliconUPF:
                 return hpsi
             
             # Solve with tighter convergence for smooth bands
-            evecs = random_initial_guess(self.npw, self.n_bands)
+            evecs = random_initial_guess(gvec_k.npw, self.n_bands)
             evals = np.zeros(self.n_bands)
             
-            eigensolver = PCGEigensolver(self.npw, self.n_bands)
+            eigensolver = PCGEigensolver(gvec_k.npw, self.n_bands)
             eigensolver.solve(
                 ham_apply=ham_apply_k,
                 ham_diag=self.hamiltonian.get_diagonal(),

@@ -101,6 +101,19 @@ class Hamiltonian:
         self._work_g = np.zeros(self.fft_shape, dtype=complex)
         self._work_r = np.zeros(self.fft_shape, dtype=complex)
     
+    def set_basis(self, gvec, k_cart):
+        """
+        Switch to the plane waves and kinetic energies of one k-point.
+        
+        The FFT grid and the local potential do not depend on k and are kept.
+        
+        Args:
+            gvec: GVector object built for this k-point
+            k_cart: k-point in Cartesian coordinates
+        """
+        self.gvec = gvec
+        self.kg = gvec.get_kinetic_energies(k_cart)
+    
     def set_local_potential(self, vloc_r):
         """
         Set the local potential in real space.

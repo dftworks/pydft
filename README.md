@@ -119,6 +119,7 @@ pydft/
     ├── eigensolver.py  # PCG eigensolver
     ├── mixing.py       # Density mixing schemes
     ├── smearing.py     # Fermi-Dirac, Gaussian smearing
+    ├── symmetry.py     # Crystal symmetry, density symmetrization
     ├── density.py      # Electron density computation
     ├── ewald.py        # Ion-ion Ewald summation
     ├── pseudopotential.py  # Pseudopotential handling
@@ -151,6 +152,7 @@ pydft/
 | `eigensolver.py` | Preconditioned Conjugate Gradient solver |
 | `mixing.py` | Broyden and linear density mixing |
 | `smearing.py` | Fermi-Dirac, Gaussian, Methfessel-Paxton |
+| `symmetry.py` | Crystal symmetry operations, density symmetrization |
 | `density.py` | Compute density from wavefunctions |
 | `ewald.py` | Ion-ion Coulomb energy, forces, stress |
 | `pseudopotential.py` | Local and non-local (KB) pseudopotentials |

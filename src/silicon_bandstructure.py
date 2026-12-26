@@ -9,6 +9,11 @@ Steps:
 1. Perform SCF calculation at Gamma point to get self-consistent potential
 2. Compute eigenvalues along high-symmetry k-path
 3. Plot the band structure
+
+The Gaussian model potential is the one from ``silicon_example.py``. It is
+metallic at Gamma, unlike real silicon, so the SCF step needs fractional
+occupations; that module explains why. For the bands of real silicon use
+``silicon_upf.py``.
 """
 
 import numpy as np
@@ -29,7 +34,8 @@ from src.hartree import compute_hartree_potential
 from src.hamiltonian import Hamiltonian
 from src.eigensolver import PCGEigensolver, random_initial_guess
 from src.mixing import LinearMixer
-from src.ewald import Ewald
+from src.silicon_example import create_silicon_potential
+from src.smearing import create_smearing, find_fermi_level
 
 
 def create_silicon_crystal():
@@ -43,32 +49,6 @@ def create_silicon_crystal():
     crystal.add_atom('Si', [0.25, 0.25, 0.25], zion=4)
     
     return crystal, a_bohr
-
-
-def create_silicon_potential(lattice, fft_shape, v_depth=1.0, r_c=1.5):
-    """Create a simplified silicon-like Gaussian potential."""
-    n1, n2, n3 = fft_shape
-    v_ext = np.zeros(fft_shape, dtype=float)
-    
-    x = np.linspace(0, 1, n1, endpoint=False)
-    y = np.linspace(0, 1, n2, endpoint=False)
-    z = np.linspace(0, 1, n3, endpoint=False)
-    
-    atoms = [np.array([0.0, 0.0, 0.0]), np.array([0.25, 0.25, 0.25])]
-    a, b, c = lattice.vectors
-    
-    for i, xi in enumerate(x):
-        for j, yj in enumerate(y):
-            for k, zk in enumerate(z):
-                grid_frac = np.array([xi, yj, zk])
-                for atom_frac in atoms:
-                    d_frac = grid_frac - atom_frac
-                    d_frac = d_frac - np.round(d_frac)
-                    d_cart = d_frac[0]*a + d_frac[1]*b + d_frac[2]*c
-                    r2 = np.sum(d_cart**2)
-                    v_ext[i, j, k] += -v_depth * np.exp(-r2 / r_c**2)
-    
-    return v_ext
 
 
 def get_high_symmetry_points_fcc():
@@ -165,51 +145,10 @@ def compute_kpoint_kinetic_energies(k_cart, gvec):
     return 0.5 * np.sum((gvec.cart + k_cart)**2, axis=1)
 
 
-def compute_eigenvalues_at_k(k_cart, gvec, hamiltonian, n_bands, kg_base):
-    """
-    Compute eigenvalues at a specific k-point.
-    
-    Args:
-        k_cart: K-point in Cartesian coordinates
-        gvec: GVector object
-        hamiltonian: Hamiltonian object with potential set
-        n_bands: Number of bands
-        kg_base: |G|^2 values (kinetic energy without k)
-    
-    Returns:
-        eigenvalues: Array of eigenvalues
-    """
-    npw = gvec.npw
-    
-    # Compute the kinetic energy ½|k+G|² for this k-point.
-    kg = compute_kpoint_kinetic_energies(k_cart, gvec)
-    
-    # Create temporary Hamiltonian with updated kinetic energy
-    # We need to update the diagonal (kinetic part)
-    hamiltonian.kg = kg
-    
-    # Initialize eigenvectors
-    evecs = random_initial_guess(npw, n_bands)
-    evals = np.zeros(n_bands)
-    
-    # Solve eigenvalue problem
-    eigensolver = PCGEigensolver(npw, n_bands)
-    eigensolver.solve(
-        ham_apply=hamiltonian.apply,
-        ham_diag=hamiltonian.get_diagonal(),
-        evecs=evecs,
-        evals=evals,
-        tol=1e-6,
-        max_iter=100
-    )
-    
-    return evals
-
-
 class SiliconBandStructure:
     """Calculate and plot silicon band structure."""
     
-    def __init__(self, ecut=5.0, n_bands=8):
+    def __init__(self, ecut=5.0, n_bands=9):
         print("=" * 60)
         print("Silicon Band Structure Calculation")
         print("=" * 60)
@@ -253,6 +192,7 @@ class SiliconBandStructure:
         self.rho_r = None
         self.rho_g = None
         self.v_local_r = None
+        self.fermi_level = None
     
     def run_scf(self, max_iter=50, tol=1e-4, density_tol=1e-7):
         """Run SCF to get self-consistent potential."""
@@ -273,9 +213,8 @@ class SiliconBandStructure:
         evecs = random_initial_guess(self.npw, self.n_bands)
         evals = np.zeros(self.n_bands)
         
-        # Fill each band with up to two electrons, lowest bands first.
-        occupations = np.clip(
-            self.n_electrons - 2 * np.arange(self.n_bands), 0.0, 2.0)
+        # Fractional occupations, as in silicon_example.py
+        smearing = create_smearing('gaussian', sigma=0.01)
         
         # Mixer
         mixer = LinearMixer(alpha=0.3)
@@ -301,9 +240,11 @@ class SiliconBandStructure:
                 ham_diag=self.hamiltonian.get_diagonal(),
                 evecs=evecs,
                 evals=evals,
-                tol=1e-6,
-                max_iter=50
+                tol=1e-8,
+                max_iter=200
             )
+            self.fermi_level, occupations = find_fermi_level(
+                evals, 1.0, self.n_electrons, smearing)
             
             # Compute new density
             rho_r_new = np.zeros(self.fft_shape, dtype=float)
@@ -351,7 +292,8 @@ class SiliconBandStructure:
                 f"density residual={self.density_residual:.3g} e/Bohr^3",
                 RuntimeWarning, stacklevel=2)
         
-        print(f"Gamma point eigenvalues: {evals[:4] * HA_TO_EV} eV (valence)")
+        print(f"Gamma point eigenvalues: {np.sort(evals) * HA_TO_EV} eV")
+        print(f"Fermi level: {self.fermi_level * HA_TO_EV:.4f} eV")
         return evals
 
     def _build_potential(self):
@@ -399,23 +341,22 @@ class SiliconBandStructure:
             
             k = k_cart[ik]
             
-            # Update kinetic energy for this k-point
-            kg = compute_kpoint_kinetic_energies(k, self.gvec)
-            
-            self.hamiltonian.kg = kg
+            # Plane waves and kinetic energies of this k-point
+            gvec_k = GVector(self.lattice, self.ecut, k)
+            self.hamiltonian.set_basis(gvec_k, k)
             
             # Solve
-            evecs = random_initial_guess(self.npw, self.n_bands)
+            evecs = random_initial_guess(gvec_k.npw, self.n_bands)
             evals = np.zeros(self.n_bands)
             
-            eigensolver = PCGEigensolver(self.npw, self.n_bands)
+            eigensolver = PCGEigensolver(gvec_k.npw, self.n_bands)
             eigensolver.solve(
                 ham_apply=self.hamiltonian.apply,
                 ham_diag=self.hamiltonian.get_diagonal(),
                 evecs=evecs,
                 evals=evals,
-                tol=1e-5,
-                max_iter=50
+                tol=1e-8,
+                max_iter=200
             )
             
             # Sort eigenvalues (they should already be sorted, but ensure it)
@@ -434,9 +375,8 @@ class SiliconBandStructure:
         # Convert to eV
         bands_ev = bands * HA_TO_EV
         
-        # Find Fermi level (top of valence band)
-        # With 8 electrons and 2 per band, bands 0-3 are occupied
-        e_fermi = np.max(bands_ev[:, 3])
+        # Zero of energy: Fermi level of the SCF calculation at Gamma
+        e_fermi = self.fermi_level * HA_TO_EV
         
         # Shift so Fermi level is at 0
         bands_ev_shifted = bands_ev - e_fermi
@@ -446,7 +386,7 @@ class SiliconBandStructure:
         
         # Plot each band
         for i in range(self.n_bands):
-            color = 'blue' if i < 4 else 'red'  # Valence vs conduction
+            color = 'blue' if i < 4 else 'red'  # Lowest four bands vs the rest
             ax.plot(k_dist, bands_ev_shifted[:, i], color=color, linewidth=1.5)
         
         # Add vertical lines at high-symmetry points
@@ -461,7 +401,7 @@ class SiliconBandStructure:
         ax.set_ylabel('Energy (eV)', fontsize=12)
         ax.set_title('Silicon Band Structure (Educational Model)', fontsize=14)
         ax.set_xlim(k_dist[0], k_dist[-1])
-        ax.set_ylim(-15, 10)
+        ax.set_ylim(-18, 10)
         
         # Set x-tick labels
         ax.set_xticks(ticks)
@@ -470,8 +410,8 @@ class SiliconBandStructure:
         # Legend
         from matplotlib.lines import Line2D
         legend_elements = [
-            Line2D([0], [0], color='blue', label='Valence bands'),
-            Line2D([0], [0], color='red', label='Conduction bands'),
+            Line2D([0], [0], color='blue', label='Lowest four bands'),
+            Line2D([0], [0], color='red', label='Higher bands'),
             Line2D([0], [0], color='green', linestyle='--', label='Fermi level')
         ]
         ax.legend(handles=legend_elements, loc='upper right')
@@ -489,7 +429,10 @@ class SiliconBandStructure:
         vbm = np.max(bands_ev[:, 3])
         cbm = np.min(bands_ev[:, 4])
         gap = cbm - vbm
-        print(f"\nBand gap: {gap:.3f} eV")
+        if gap > 0:
+            print(f"\nBand gap: {gap:.3f} eV")
+        else:
+            print("\nNo band gap: bands 4 and 5 touch or overlap in this model.")
         print(f"VBM: {vbm:.3f} eV")
         print(f"CBM: {cbm:.3f} eV")
         
@@ -510,11 +453,14 @@ def main():
     print("# Silicon Electronic Band Structure")
     print("#" * 60)
     
+    # Fixed seed for reproducible SCF output (see silicon example).
+    np.random.seed(42)
+    
     # Create calculator
-    si = SiliconBandStructure(ecut=5.0, n_bands=8)
+    si = SiliconBandStructure(ecut=5.0, n_bands=9)
     
     # Run SCF
-    si.run_scf(max_iter=40, tol=1e-3)
+    si.run_scf(max_iter=60, tol=1e-4)
     
     # Compute bands along path L-G-X-W-K-G with dense k-points
     k_dist, bands, ticks, labels = si.compute_bands(

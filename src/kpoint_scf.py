@@ -20,6 +20,7 @@ from .eigensolver import PCGEigensolver, random_initial_guess
 from .mixing import LinearMixer
 from .smearing import create_smearing, find_fermi_level
 from .kpoints import _monkhorst_pack_fractional
+from .symmetry import DensitySymmetrizer, find_symmetry_operations
 
 
 def generate_monkhorst_pack(nk1, nk2, nk3, shift=(0.0, 0.0, 0.0)):
@@ -98,11 +99,12 @@ class KPointData:
         occupations: Band occupations (nbands,)
     """
     
-    def __init__(self, k_frac, k_cart, weight, npw, nbands):
+    def __init__(self, k_frac, k_cart, weight, gvec, nbands):
         self.k_frac = np.array(k_frac)
         self.k_cart = np.array(k_cart)
         self.weight = weight
-        self.npw = npw
+        self.gvec = gvec  # plane waves with 0.5*|k+G|^2 < ecut
+        self.npw = gvec.npw
         self.nbands = nbands
         
         # Will be initialized during SCF
@@ -129,7 +131,8 @@ class KPointSCF:
     """
     
     def __init__(self, lattice, gvec, volume, n_electrons, n_bands,
-                 vloc_g, nlpot=None, ewald_energy=0.0):
+                 vloc_g, nlpot=None, ewald_energy=0.0,
+                 atom_positions=None, species=None):
         """
         Initialize the k-point SCF solver.
         
@@ -142,6 +145,10 @@ class KPointSCF:
             vloc_g: Local potential in G-space (complex array)
             nlpot: NonlocalPotential object (optional)
             ewald_energy: Ion-ion energy
+            atom_positions: Fractional positions (natoms, 3). When given, the
+                density is symmetrized with the operations of the crystal.
+                A shifted k-mesh needs this; see symmetry.py.
+            species: One label per atom (default: all atoms alike)
         """
         self.lattice = lattice
         self.gvec = gvec
@@ -176,6 +183,13 @@ class KPointSCF:
             raise ValueError(
                 "vloc_g must match either the orbital or density G-vector sphere."
             )
+        
+        # Crystal symmetry, used to symmetrize the density.
+        self.symmetrizer = None
+        if atom_positions is not None:
+            self.symmetrizer = DensitySymmetrizer(
+                self.density_gvec,
+                find_symmetry_operations(lattice, atom_positions, species))
         
         # Reciprocal lattice vectors
         self.b = lattice.reciprocal_vectors
@@ -237,20 +251,24 @@ class KPointSCF:
             k_frac = kpoints_frac[ik]
             k_cart = k_frac[0]*self.b[0] + k_frac[1]*self.b[1] + k_frac[2]*self.b[2]
             
-            kdata = KPointData(k_frac, k_cart, weights[ik], self.npw, self.n_bands)
+            # Each k-point has its own plane waves: 0.5*|k+G|^2 < ecut.
+            gvec_k = GVector(self.lattice, self.gvec.ecut, k_cart)
+            if gvec_k.npw < self.n_bands:
+                raise ValueError(
+                    f"K-point {k_frac} has only {gvec_k.npw} plane waves for "
+                    f"{self.n_bands} bands; increase the cutoff.")
+            kdata = KPointData(k_frac, k_cart, weights[ik], gvec_k, self.n_bands)
             
             # Kinetic diagonal 0.5*|k+G|^2 is k-dependent.
-            kdata.kg_squared = np.zeros(self.npw)
-            for ig in range(self.npw):
-                kpg = k_cart + self.gvec.cart[ig]
-                kdata.kg_squared[ig] = 0.5 * np.sum(kpg**2)
+            kdata.kg_squared = gvec_k.get_kinetic_energies(k_cart)
             
             # Precompute non-local projectors for this k-point
             if self.nlpot is not None:
-                kdata.full_projectors = self.nlpot.get_full_projectors(k_cart)
+                kdata.full_projectors = self.nlpot.get_full_projectors(
+                    k_cart, gvec_k)
             
             # Initialize eigenvectors
-            kdata.evecs = random_initial_guess(self.npw, self.n_bands)
+            kdata.evecs = random_initial_guess(kdata.npw, self.n_bands)
             kdata.evals = np.zeros(self.n_bands)
             
             self.kpoints.append(kdata)
@@ -286,8 +304,8 @@ class KPointSCF:
         Returns:
             H|psi> in G-space
         """
-        # Kinetic term depends on k and must be set before each H application.
-        self.hamiltonian.kg = kdata.kg_squared
+        # The basis and kinetic term depend on k; set them before applying H.
+        self.hamiltonian.set_basis(kdata.gvec, kdata.k_cart)
         
         # Local part (kinetic + local potential)
         hpsi = self.hamiltonian.apply(psi)
@@ -308,12 +326,12 @@ class KPointSCF:
             max_iter: Maximum iterations
         """
         # Kinetic diagonal used by both H apply and the preconditioner.
-        self.hamiltonian.kg = kdata.kg_squared
+        self.hamiltonian.set_basis(kdata.gvec, kdata.k_cart)
         
         def ham_apply(psi):
             return self._apply_hamiltonian(psi, kdata)
         
-        eigensolver = PCGEigensolver(self.npw, self.n_bands)
+        eigensolver = PCGEigensolver(kdata.npw, self.n_bands)
         eigensolver.solve(
             ham_apply=ham_apply,
             ham_diag=self.hamiltonian.get_diagonal(),
@@ -336,7 +354,7 @@ class KPointSCF:
                 if abs(kdata.occupations[n]) < 1e-10:
                     continue
                 
-                psi_r = g_to_r(kdata.evecs[:, n], self.gvec, 
+                psi_r = g_to_r(kdata.evecs[:, n], kdata.gvec, 
                               self.fft_shape, self.volume)
                 rho_r_new += kdata.weight * kdata.occupations[n] * np.abs(psi_r)**2
         
@@ -541,6 +559,9 @@ class KPointSCF:
             # Phase 4: orbitals -> rho_new
             rho_r_new = self._compute_density()
             rho_g_new = self._r_to_g(rho_r_new)
+            if self.symmetrizer is not None:
+                rho_g_new = self.symmetrizer.apply(rho_g_new)
+                rho_r_new = self._g_to_r(rho_g_new)
             
             # Evaluate energy and retain a consistent output state, including
             # on iteration exhaustion. Mix only if another iteration follows.

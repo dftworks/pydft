@@ -78,27 +78,37 @@ class GVector:
         cart: (N, 3) array of Cartesian G-vectors
         norms: (N,) array of |G| values
         npw: Number of plane waves
+        k_cart: (3,) Cartesian k-point at which the cutoff is applied
     """
     
-    def __init__(self, lattice, ecut):
+    def __init__(self, lattice, ecut, k_cart=None):
         """
         Generate G-vectors within energy cutoff.
         
         Args:
             lattice: Lattice object
-            ecut: Energy cutoff in Hartree (kinetic energy: 0.5*|G|^2 < ecut)
+            ecut: Energy cutoff in Hartree (kinetic energy: 0.5*|k+G|^2 < ecut)
+            k_cart: Cartesian k-point (default: Gamma). Wavefunctions at k need
+                their own sphere, centered at G = -k. Selecting by |G| at every
+                k gives a basis without the symmetry of the crystal, and
+                energies that change when k is replaced by the equivalent k+G.
+                Densities and potentials always use the default.
         """
         self.lattice = lattice
         if not np.isfinite(ecut) or ecut <= 0:
             raise ValueError("Energy cutoff must be finite and positive.")
         self.ecut = ecut
+        self.k_cart = (np.zeros(3) if k_cart is None
+                       else np.array(k_cart, dtype=float))
+        if self.k_cart.shape != (3,) or not np.all(np.isfinite(self.k_cart)):
+            raise ValueError("k_cart must contain three finite numbers.")
         
         # Generate G-vectors
         self._generate_gvectors()
     
     def _generate_gvectors(self):
         """
-        Generate all G-vectors with 0.5*|G|^2 < ecut.
+        Generate all G-vectors with 0.5*|k+G|^2 < ecut.
 
         PEDAGOGICAL NOTE: The Algorithm
         --------------------------------
@@ -106,7 +116,7 @@ class GVector:
         2. Estimate maximum Miller indices needed
         3. Loop over all (m₁, m₂, m₃) within bounds
         4. For each, compute G = m₁b₁ + m₂b₂ + m₃b₃
-        5. Keep only those with ½|G|² < E_cut
+        5. Keep only those with ½|k+G|² < E_cut
         6. Sort by |G| so that G=0 is first
         """
         b = self.lattice.reciprocal_vectors
@@ -116,7 +126,9 @@ class GVector:
 
         # Dual-basis identity: m_i = G.a_i/(2*pi). Reciprocal vectors
         # can cancel in a skew cell, so Gmax/|b_i| is NOT a safe bound.
-        n_max = np.ceil(gmax * np.linalg.norm(self.lattice.vectors, axis=1)
+        # |k+G| < Gmax allows |G| up to Gmax + |k|.
+        radius = gmax + np.linalg.norm(self.k_cart)
+        n_max = np.ceil(radius * np.linalg.norm(self.lattice.vectors, axis=1)
                         / (2 * np.pi)).astype(int)
 
         # Generate all candidate Miller indices
@@ -133,11 +145,14 @@ class GVector:
                     g_cart = n1 * b[0] + n2 * b[1] + n3 * b[2]
                     g_norm = np.linalg.norm(g_cart)
 
-                    # Apply energy cutoff: keep only if ½|G|² < E_cut
-                    if 0.5 * g_norm**2 < self.ecut:
+                    # Apply energy cutoff: keep only if ½|k+G|² < E_cut
+                    if 0.5 * np.sum((self.k_cart + g_cart)**2) < self.ecut:
                         miller_list.append([n1, n2, n3])
                         cart_list.append(g_cart)
                         norm_list.append(g_norm)
+
+        if not miller_list:
+            raise ValueError("Energy cutoff is too small: no plane waves at this k-point.")
 
         # Convert to NumPy arrays for efficient operations
         self.miller = np.array(miller_list, dtype=int)
@@ -153,7 +168,9 @@ class GVector:
         self.norms = self.norms[order]
 
         # G=0 should now be at index 0 (verify with g0_index)
-        self.g0_index = np.where(self.norms < 1e-10)[0][0]
+        # A k-point far outside the Brillouin zone may exclude G=0.
+        g0 = np.where(self.norms < 1e-10)[0]
+        self.g0_index = g0[0] if len(g0) else None
     
     def get_fft_grid_size(self, factor=4.0):
         """
