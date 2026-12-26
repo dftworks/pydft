@@ -49,3 +49,8 @@ def test_mismatched_bases_are_rejected(two_kpoints):
         compute_density(evecs, occupations, gvecs[:1], (8, 8, 8), lattice.volume)
     with pytest.raises(ValueError, match="one array of length npw per k-point"):
         compute_kinetic_energy(evecs, occupations, np.ones(gvecs[0].npw))
+    kg = [np.ones(gvec.npw) for gvec in gvecs]
+    with pytest.raises(ValueError, match="same number of bands"):
+        compute_kinetic_energy([evecs[0], evecs[1][:, :1]], occupations, kg)
+    with pytest.raises(ValueError, match="kg must have shape"):
+        compute_kinetic_energy(evecs[0], occupations[0], kg[0][:, None])

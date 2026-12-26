@@ -452,8 +452,17 @@ class SiliconUPF:
         
         print("=" * 70)
     
-    def compute_bands(self, path_labels=['L', 'G', 'X', 'W', 'K', 'G'], npts=40):
-        """Compute band structure along k-path."""
+    def compute_bands(self, path_labels=['L', 'G', 'X', 'W', 'K', 'G'], npts=40,
+                      max_iter=3000):
+        """Compute band structure along k-path.
+
+        Args:
+            path_labels: High-symmetry points that define the path
+            npts: Number of k-points per segment
+            max_iter: Maximum eigensolver iterations per band. Each k-point
+                starts from random orbitals, and a few nearly degenerate bands
+                need far more iterations than the rest.
+        """
         print("\n" + "-" * 70)
         print("Band Structure Calculation")
         print("-" * 70)
@@ -551,7 +560,7 @@ class SiliconUPF:
                 evecs=evecs,
                 evals=evals,
                 tol=1e-8,
-                max_iter=200
+                max_iter=max_iter
             )
             
             bands[ik] = np.sort(evals)

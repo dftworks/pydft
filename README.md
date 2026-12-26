@@ -27,7 +27,7 @@ This implementation prioritizes **clarity over performance**. It demonstrates:
 - Ewald summation for ion-ion interactions
 - Total energy calculation
 
-The SCF solvers return energies and eigenvalues. Forces and stress exist only for the Ewald (ion-ion) part, so they are not the total forces or stress of a crystal.
+The SCF solvers return energies and eigenvalues. Only the Ewald (ion-ion) forces and stress and a Hartree stress helper exist. There are no total forces or stress.
 
 ## Installation
 

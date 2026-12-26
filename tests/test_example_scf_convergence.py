@@ -19,7 +19,7 @@ class HoldingMixer:
 
 class FakeEigensolver:
     def solve(self, *, evals, **kwargs):
-        return len(evals), 0
+        return len(evals) - 1, 0  # one band short
 
 
 class CyclingEigensolver:
@@ -30,7 +30,7 @@ class CyclingEigensolver:
         energy = (1.0, 2.0)[self.iteration % 2]
         evals[:4] = energy / 8.0
         self.iteration += 1
-        return len(evals), 0
+        return len(evals) - 1, 0  # one band short
 
 
 def _fake_energy_sequence():
@@ -72,7 +72,8 @@ def test_model_examples_require_density_convergence_and_return_last_energy(
     monkeypatch.setattr(
         module, "random_initial_guess", lambda npw, bands: np.zeros((npw, bands)))
 
-    with pytest.warns(RuntimeWarning, match="did not converge"):
+    with (pytest.warns(RuntimeWarning, match="Last SCF step: 1 of 8 bands"),
+          pytest.warns(RuntimeWarning, match="did not converge")):
         energy = driver.run(max_iter=12, tol=10.0, density_tol=0.01, verbose=False)
 
     assert energy == 2.0
@@ -108,7 +109,8 @@ def test_bandstructure_scf_oscillation_is_not_success(monkeypatch):
     monkeypatch.setattr(
         silicon_bandstructure, "LinearMixer", lambda **kwargs: HoldingMixer())
 
-    with pytest.warns(RuntimeWarning, match="did not converge"):
+    with (pytest.warns(RuntimeWarning, match="Last SCF step: 1 of 8 bands"),
+          pytest.warns(RuntimeWarning, match="did not converge")):
         evals = driver.run_scf(max_iter=12, tol=10.0, density_tol=0.01)
 
     assert evals.shape == (8,)
@@ -146,7 +148,8 @@ def test_upf_gamma_scf_checks_total_energy_and_density(monkeypatch):
     monkeypatch.setattr(
         silicon_upf, "LinearMixer", lambda **kwargs: HoldingMixer())
 
-    with pytest.warns(RuntimeWarning, match="did not converge"):
+    with (pytest.warns(RuntimeWarning, match="Last SCF step: 1 of 8 bands"),
+          pytest.warns(RuntimeWarning, match="did not converge")):
         energy = driver._run_scf_gamma(max_iter=12, tol=10.0, density_tol=0.01)
 
     assert energy == 2.0
@@ -180,7 +183,8 @@ def test_upf_gamma_scf_uses_total_energy_not_band_sum(monkeypatch):
         lambda npw, bands: np.zeros((npw, bands)))
     monkeypatch.setattr(silicon_upf, "g_to_r", lambda *args: np.ones(2))
 
-    with pytest.warns(RuntimeWarning, match="did not converge"):
+    with (pytest.warns(RuntimeWarning, match="Last SCF step: 1 of 8 bands"),
+          pytest.warns(RuntimeWarning, match="did not converge")):
         energy = driver._run_scf_gamma(max_iter=5, tol=0.1, density_tol=1e-7)
 
     assert energy == 0.0

@@ -401,15 +401,18 @@ class PseudopotentialSet:
             all_projectors.extend(nlpot.get_full_projectors(k_cart, gvec))
         return all_projectors
 
-    def apply_vnl_all(self, psi_g, full_projectors=None, k_cart=None):
+    def apply_vnl_all(self, psi_g, full_projectors=None, k_cart=None, gvec=None):
         """
         Apply non-local potential from all atoms.
+
+        Without precomputed projectors, ``k_cart`` (default: Gamma) and
+        ``gvec`` (default: the Gamma-point sphere) select those to compute.
         """
         if full_projectors is None:
             # Fallback to computing on the fly or using k_cart
             if k_cart is None:
                 k_cart = np.zeros(3)
-            full_projectors = self.get_all_full_projectors(k_cart)
+            full_projectors = self.get_all_full_projectors(k_cart, gvec)
             
         vnl_psi = np.zeros_like(psi_g)
         

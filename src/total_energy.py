@@ -166,6 +166,8 @@ def compute_kinetic_energy(evecs, occupations, kg, k_weights=1.0):
                 raise ValueError("Single-k k_weights must be a scalar or length one.")
             k_weight = k_weights[0]
         nbands = evecs.shape[1]
+        if np.shape(kg) != (evecs.shape[0],):
+            raise ValueError("kg must have shape (npw,).")
         for iband in range(nbands):
             if abs(occupations[iband]) < 1e-10:
                 continue
@@ -176,6 +178,8 @@ def compute_kinetic_energy(evecs, occupations, kg, k_weights=1.0):
         # Multiple k-points
         nk = len(evecs)
         nbands = evecs[0].shape[1]
+        if any(evecs_k.shape[1] != nbands for evecs_k in evecs):
+            raise ValueError("All k-points need the same number of bands.")
         if (len(kg) != nk or any(np.shape(kg[ik]) != (evecs[ik].shape[0],)
                                  for ik in range(nk))):
             raise ValueError("kg needs one array of length npw per k-point.")
