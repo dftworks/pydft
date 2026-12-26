@@ -343,7 +343,9 @@ class PseudopotentialSet:
                 atoms_by_element[atom.symbol] = []
             atoms_by_element[atom.symbol].append(atom.position)
         
-        # Create NonlocalPotential for each element
+        # Create NonlocalPotential for each element, dropping those of any
+        # crystal set up earlier.
+        self.nonlocal_pots = {}
         for element, positions in atoms_by_element.items():
             if element not in self.pseudopotentials:
                 raise ValueError(f"No pseudopotential loaded for element {element}")

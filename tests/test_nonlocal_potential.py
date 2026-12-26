@@ -152,3 +152,19 @@ def test_pseudopotential_set_applies_each_element_at_its_own_atoms(psp):
 def test_pseudopotential_set_without_species_is_an_error():
     with pytest.raises(RuntimeError, match="setup_for_crystal"):
         PseudopotentialSet().get_full_projectors(np.zeros(3))
+
+
+def test_setting_up_a_second_crystal_drops_the_first(psp):
+    lattice = Lattice.fcc(10.26)
+    gvec = GVector(lattice, 1.0)
+    atom_a = ("A", [0, 0, 0], 4)
+    potentials = PseudopotentialSet()
+    potentials.pseudopotentials.update(A=psp, B=psp)
+    potentials.setup_for_crystal(
+        Crystal(lattice, [atom_a, ("B", [.25, .25, .25], 4)]),
+        gvec, lattice.volume)
+    potentials.setup_for_crystal(
+        Crystal(lattice, [atom_a]), gvec, lattice.volume)
+
+    assert potentials.get_total_valence_electrons() == 4
+    assert len(potentials.get_full_projectors(np.zeros(3))) == 8
